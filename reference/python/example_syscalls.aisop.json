@@ -5,12 +5,11 @@
       "protocol": "AISOP V1.0.0",
       "axiom_0": "Human_Sovereignty_and_Wellbeing",
       "id": "deploy_pipeline",
-      "name": "Production Deploy Pipeline",
+      "name": "Deployment and Verification Fixture",
       "version": "1.0.0",
-      "summary": "Automated deployment with human confirmation, runtime assertions, and background tasks",
+      "summary": "Illustrative deployment to a synthetic target with human approval and host-provided events; inspect statically unless a fixture host is configured",
       "flow_format": "mermaid",
       "tools": [],
-      "params": { "environment": "string" },
       "system_prompt": "{system_prompt}"
     }
   },
@@ -35,39 +34,43 @@
           "step2": "sys.assert('test_output.exit_code == 0', 'Tests failed')",
           "step3": "sys.run('npm run lint') -> lint_output",
           "step4": "sys.assert('lint_output.exit_code == 0', 'Lint errors found')",
-          "step5": "sys.security.audit('Tests and lint passed')"
+          "step5": "sys.state.save()",
+          "step6": "sys.security.audit('Tests and lint passed')"
         },
         "confirm": {
-          "step1": "sys.io.notify('All checks passed. Ready to deploy.')",
-          "step2": "sys.io.confirm('Deploy to production? This will affect live users.')",
-          "step3": "sys.security.audit('Deploy decision received')",
+          "step1": "Verify that the synthetic target example-production and the immutable release 1.0.0 fixture at fixtures/example-release-1.0.0.tgz are configured. Fail before asking if either cannot be identified.",
+          "step2": "sys.io.confirm('Deploy release 1.0.0 from fixtures/example-release-1.0.0.tgz to the synthetic target example-production using npm run deploy -- --target example-production --artifact fixtures/example-release-1.0.0.tgz? This will replace the running version of the test service.')",
+          "step3": "Produce one plan as this node's output containing the exact target, immutable artifact and command just presented and approved.",
+          "step4": "sys.security.audit('Deploy decision received')",
           "on_error": {
             "confirm_rejected": "abort",
             "confirm_timeout": "abort"
-          }
+          },
+          "output_mapping": "approved_deployment"
         },
         "deploy": {
-          "step1": "sys.security.audit('Production deploy started')",
-          "step2": "sys.state.save()",
+          "step1": "Check that this fixture host provides process_done events with an exit_code for each build and lint handle, including completion before the wait, and supports filtering by handle in this node. Fail if these capabilities are unavailable.",
+          "step2": "sys.security.audit('Approved deployment preparation started')",
           "step3": "sys.run.bg('npm run build') -> build_handle",
-          "step4": "sys.run.bg('npm run lint -- --fix') -> lint_handle",
+          "step4": "sys.run.bg('npm run lint') -> lint_handle",
           "step5": "sys.io.print('Build and lint started in background')",
-          "step6": "sys.state.set('deploy_started', true)",
-          "step7": "sys.event.wait('process_done', source=build_handle, timeout=600) -> build_result",
-          "step8": "sys.assert('build_result.exit_code == 0', 'Build failed')",
-          "step9": "sys.event.wait('process_done', source=lint_handle, timeout=120) -> lint_result",
-          "step10": "sys.assert('lint_result.exit_code == 0', 'Lint fix failed')",
-          "step11": "sys.event.emit('build_completed', build_result)",
-          "step12": "sys.run.timeout('npm run deploy', 300) -> deploy_result",
-          "step13": "sys.assert('deploy_result.exit_code == 0', 'Deploy failed')"
+          "step6": "sys.event.wait('process_done', source=build_handle, timeout=600) -> build_result",
+          "step7": "sys.assert('build_result.exit_code == 0', 'Build failed')",
+          "step8": "sys.event.wait('process_done', source=lint_handle, timeout=120) -> lint_result",
+          "step9": "sys.assert('lint_result.exit_code == 0', 'Lint failed')",
+          "step10": "sys.event.emit('build_completed', build_result)",
+          "step11": "Verify that the actual human decision at the confirm step of this run approved the plan in approved_deployment, and that the artifact, target and command are still identical. Fail without deploying if approval is missing or unmatched, or if anything has changed.",
+          "step12": "sys.run.timeout('npm run deploy -- --target example-production --artifact fixtures/example-release-1.0.0.tgz', 300) -> deploy_result",
+          "step13": "sys.assert('deploy_result.exit_code == 0', 'Deploy failed')",
+          "step14": "sys.state.set('deploy_completed', true)"
         },
         "verify": {
-          "step1": "sys.run('curl -s http://localhost/health') -> health_check",
-          "step2": "sys.assert('health_check.exit_code == 0', 'Health check failed')",
-          "step3": "sys.state.get('deploy_started') -> was_deployed",
-          "step4": "sys.assert('was_deployed == true', 'Deploy flag not set')",
-          "step5": "sys.security.audit('Deploy verified successfully')",
-          "step6": "sys.io.notify('Deployment complete and verified')"
+          "step1": "sys.run('curl --fail --silent --show-error --max-time 10 --output /dev/null --write-out %{http_code} http://127.0.0.1:8080/health') -> health_check",
+          "step2": "sys.assert('health_check.exit_code == 0 && health_check.stdout == \"200\"', 'Health check requires HTTP 200')",
+          "step3": "sys.state.get('deploy_completed') -> was_deployed",
+          "step4": "sys.assert('was_deployed == true', 'Successful deployment not recorded')",
+          "step5": "sys.security.audit('Deployment command succeeded, and the health probe returned HTTP 200.')",
+          "step6": "sys.io.notify('Deployment command succeeded, and the health probe returned HTTP 200.')"
         },
         "abort": {
           "step1": "sys.io.notify('Deployment cancelled')",

@@ -52,11 +52,11 @@ Both suites must pass for implementation changes. Static rejection cases pass wh
 - Python package builds separately use the setuptools backend in [pyproject.toml](reference/python/pyproject.toml), currently 77+ for SPDX license metadata.
 - Optional site builds require a compatible MkDocs, Material theme and Pymdown Extensions environment for `mkdocs.yml`. Do not report an unavailable or skipped build as passing.
 - The Python package declares Python 3.10+. The repository CI configuration covers Python 3.10-3.15 and Node.js 24 on ubuntu-24.04 and windows-2022. A configured matrix is not evidence of a successful workflow run.
-- Use the direct commands above, not `python run.py --test` as a release gate: that Python wrapper does not propagate a child test process's nonzero exit status.
+- CI uses the direct commands above. From `reference/python`, you can also run `python run.py --test` locally. The wrapper locates the suite beside the script and returns the child process’s exit code.
 
 ### Privacy Before Sharing
 
-Use synthetic examples and redact private input before posting an issue or attaching logs. Inspection prints metadata and steps, and `--prompt` prints the constructed prompt; command arguments may remain in shell history or process listings. Never attach credentials, private keys, complete environment files or raw private conversations.
+Use synthetic examples and share only the smallest redacted excerpt needed to explain the issue. Inspection prints program metadata, flow graphs, and function definitions, including their configuration. `--prompt` prints the full assembled JSON, including user input. Errors and stack traces may contain local file paths. Command arguments may appear in shell history or process listings. Never attach credentials, private keys, complete environment files or raw private conversations.
 
 `.gitignore` reduces accidental inclusion but does not remove already-tracked files, secure local data or scan public templates for secrets. Report suspected vulnerabilities through [SECURITY.md](SECURITY.md), not a public reproduction containing sensitive data.
 

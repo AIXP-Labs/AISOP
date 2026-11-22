@@ -86,3 +86,9 @@ Clarification: The assertion mechanism listed in Context is a historical alterna
 ---
 
 Align Axiom 0: Human Sovereignty and Wellbeing. Version: AISOP V1.0.0. www.aisop.dev
+
+## Clarification — 2026-11-21
+
+Under specification §6.2, an active confirmation wait blocks normal continuation. Normal continuation requires explicit human approval. An explicit rejection during an active wait raises `confirm_rejected`. An expired wait, a confirmation that cannot be presented, a human cancellation, or a host-ended wait whose outcome can still be reported raises `confirm_timeout` with `expired`, `no_interface`, `cancelled`, or `host_ended`, respectively.
+
+An error path carries no approval. Performing the same protected operation on that path requires fresh explicit human approval covering the operation and its relevant parameters. Static checking provides no evidence that a live human gate occurred.

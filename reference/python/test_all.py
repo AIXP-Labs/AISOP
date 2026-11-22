@@ -713,6 +713,8 @@ def test_eval_expression_combined_logic():
 
 def test_parse_sys_call_validation():
     """parse_sys_call validates call names against VALID_SYS_CALLS."""
+    from flow_runtime import check
+
     result = parse_sys_call("sys.io.confirm('ok?')")
     assert result is not None
     assert result["valid"] is True
@@ -724,7 +726,151 @@ def test_parse_sys_call_validation():
     result3 = parse_sys_call("sys.run.bg('npm start') -> handle")
     assert result3 is not None
     assert result3["valid"] is True
-    print("  [PASS] parse_sys_call: valid field checks VALID_SYS_CALLS")
+    padded = "\u00a0sys.io.notify(\u2003'Ready'\u3000)\t->\tresult\u202f"
+    assert classify_step(padded) == "sys_call"
+    assert parse_sys_call(padded) == {"name": "sys.io.notify", "args": "'Ready'",
+                                      "store": "result", "valid": True}
+    for separator in ("\u0085", "\ufeff", "\u00a0"):
+        assert parse_sys_call("sys.io.notify('Ready') ->" + separator + "result") is None
+    assert parse_sys_call("\ufeffsys.io.notify('Ready')") is None
+
+    program = load(os.path.join(os.path.dirname(__file__), "example.aisop.json"))
+    functions = program[1]["content"]["functions"]
+    node = next(iter(functions))
+    for text in (padded, "Describe sys.io.nofity in the report"):
+        functions[node]["step1"] = text
+        assert not any(item["severity"] == "ERROR" for item in check(program))
+    functions[node]["step1"] = "\u2003sys.io.nofity('Ready')"
+    expected = {"severity": "ERROR", "code": "AISOP_E_SYS_CALL_UNKNOWN",
+                "location": f"/user/content/functions/{node}/step1",
+                "message": "Unknown AISOP system call name"}
+    assert expected in check(program)
+    try:
+        validate(program)
+    except ValueError as error:
+        assert "Unknown AISOP system call name" in str(error)
+    else:
+        raise AssertionError("validate accepted an unknown system call")
+    print("  [PASS] W handling and unknown system calls through check/validate")
+
+
+def test_sys_call_extra_closing_parenthesis():
+    from pathlib import Path
+    from flow_runtime import check
+
+    syntax = "AISOP_E_SUBGRAPH_CALL_SYNTAX"
+    unknown = "AISOP_E_SYS_CALL_UNKNOWN"
+    location = "/user/content/functions/greet/step1"
+    cases = [
+        ("sys.io.input('Label'))", syntax, "'Label')", None),
+        ("sys.io.select('Pick)', options=['a','b']))", syntax, "'Pick)', options=['a','b'])", None),
+        ("\tsys.io.input('Label'))\t", syntax, "'Label')", None),
+        ("sys.io.input('Label')", None, "'Label'", None),
+        ("sys.io.input('Label)') -> answer", None, "'Label)'", "answer"),
+        ("sys.llm.json('Extract', schema={items:['a)','b']}) -> result", None, "'Extract', schema={items:['a)','b']}", "result"),
+        ("sys.io.input('Label)')\t->\tanswer", None, "'Label)'", "answer"),
+        ("sys.not_registered('Label'))", unknown, "'Label')", None),
+        ("sys.io.input('Label') )", None, "'Label')", None),
+        ("sys.io.input('Label')))", None, "'Label'))", None),
+        ("sys.io.input('Label')) -> answer", None, "'Label')", "answer"),
+        ("sys.io.input('Label') -> answer))", None, "'Label') -> answer)", None),
+        ("sys.io.input('Label'))\u0085", syntax, None, None),
+    ]
+    source = Path(__file__).with_name("example.aisop.json").read_bytes()
+    with tempfile.TemporaryDirectory() as tmp:
+        file = Path(tmp) / "sample.json"
+        for step, code, args, store in cases:
+            data = json.loads(source)
+            data[1]["content"]["functions"]["greet"]["step1"] = step
+            file.write_bytes(json.dumps(data).encode("utf-8"))
+            message = ("Unknown AISOP system call name" if code == unknown
+                       else "Expected one whole sys call with valid syntax")
+            expected = [{"severity": "ERROR", "code": code, "location": location,
+                         "message": message}] if code else []
+            assert check(data) == expected, repr(step)
+            assert check(data, standalone=True) == expected, repr(step)
+            parsed = None if args is None else {
+                "name": step.strip("\t").split("(", 1)[0], "args": args,
+                "store": store, "valid": code != unknown,
+            }
+            assert parse_sys_call(step) == parsed, repr(step)
+            if code is None:
+                assert validate(data) is None and load(str(file)) == data
+                continue
+            for op, value in ((validate, data), (load, str(file))):
+                try:
+                    op(value)
+                except ValueError as exc:
+                    assert type(exc) is ValueError and str(exc) == f"{code} at {location}: {message}"
+                else:
+                    raise AssertionError(f"{op.__name__} accepted {step!r}")
+    print("  [PASS] sys call extra closing parenthesis")
+
+
+def test_initial_bare_mermaid_headers():
+    for header in ("graph", "graph;", "flowchart", "flowchart;"):
+        graph = f"\t\n %% heading\r\n {header} \nStart --> Done((Finish))"
+        assert list(parse_mermaid(graph)["nodes"]) == ["Start", "Done"], header
+    for graph in ("graph TD\ngraph\nStart --> flowchart",
+                  "Start --> flowchart\ngraph"):
+        parsed = parse_mermaid(graph)["nodes"]
+        assert "graph" in parsed
+        assert parsed["Start"]["next"] == ["flowchart"]
+    assert list(parse_mermaid("graph --> flowchart\nend --> subgraph")["nodes"]) == [
+        "graph", "flowchart", "end", "subgraph"]
+    print("  [PASS] bare Mermaid headers are recognized only at the first graph statement")
+
+
+def test_system_call_candidate_diagnostics():
+    from flow_runtime import check
+
+    program = load(os.path.join(os.path.dirname(__file__), "example.aisop.json"))
+    functions = program[1]["content"]["functions"]
+    node = next(iter(functions))
+    location = f"/user/content/functions/{node}/step1"
+    syntax = "AISOP_E_SUBGRAPH_CALL_SYNTAX"
+    unknown = "AISOP_E_SYS_CALL_UNKNOWN"
+    cases = (
+        ("sys.io.nofity('Ready'); RUN aisop.helper", [syntax, unknown]),
+        ("sys.io.notifé('Ready'); RUN aisop.helper", [syntax, unknown]),
+        ("sys.io.notify('Ready'); RUN aisop.helper", [syntax]),
+        ("sys.io.nofity('RUN aisop.helper')", [unknown]),
+        ("sys.io.notify('RUN aisop.helper')", []),
+        ("sys.io.nofity('Ready')\ufeff", [syntax, unknown]),
+        ("\u0085sys.io.nofity('Ready')", [syntax]),
+        ("sys.io.notify('Ready')\u00a0-> result", [syntax]),
+        ("sys.io.notify('Ready') ->\u00a0result", [syntax]),
+        ("sys.io.notify('Ready')\u00a0->\u00a0result", [syntax]),
+        ("sys.io.notify({'nested': [' ->\u00a0result', ')']})\u00a0-> result", [syntax]),
+        ("sys.io.notify({'nested': [' ->\u00a0result', ')']})->result", []),
+        ("sys.io.notify('Ready') -> café", []),
+        ("sys.io.notify('Ready') ->", []),
+        ("sys.io.notify \t('Ready')", [syntax]),
+        ("sys.io.not\u200cify('Ready')", [syntax]),
+        ("sys.io.notify\u200d('Ready')", [syntax]),
+        ("sys.io.notify('blend\u200ced\u200d')", []),
+        ("Describe sys.io.not\u200cify in the report", []),
+        ('sys.io.notify("line\u2028break", options=["a", "b"])', []),
+        (r'sys.io.notify("bad\q")', [syntax]),
+    )
+    for text, expected in cases:
+        functions[node]["step1"] = text
+        diagnostics = [item for item in check(program) if item["severity"] == "ERROR"]
+        assert [item["code"] for item in diagnostics] == expected, (text, diagnostics)
+        assert all(item["location"] == location for item in diagnostics), (text, diagnostics)
+
+    for name in ("notife\u0301", "notify\u0903", "\u0667\u0301",
+                 "\U00010400", "\U00011f04", "ｎｏｔｉｆｙ"):
+        functions[node]["step1"] = f"sys.io.{name}('Ready')"
+        assert [item["code"] for item in check(program) if item["severity"] == "ERROR"] == [unknown], name
+    for name in ("\u0301notify", "_\u0301notify", "notify\u20dd", "name\u2163",
+                 "name\U0002ebf0", "name\u1c89", "name😀"):
+        functions[node]["step1"] = f"sys.io.{name}('Ready')"
+        assert not any(item["severity"] == "ERROR" for item in check(program)), name
+    assert parse_sys_call('sys.io.notify("line\u2028break")')["args"] == '"line\u2028break"'
+    assert parse_sys_call(r'sys.io.notify("bad\q")') is None
+    assert parse_sys_call("sys.io.notify('Ready') -> café")["store"] == "café"
+    print("  [PASS] system call candidates, ordered diagnostics, and Unicode boundaries")
 
 
 def test_eval_expression_string_with_operators():
@@ -1064,6 +1210,280 @@ def test_subgraph_contract_cases():
     print(f"  [PASS] subgraphs: {len(SUBGRAPH_CASES)} independent diagnostic cases and resolver positions")
 
 
+ROUTE_CONFLICT_CASES_TEXT = r'''[
+{"id":"route_condition_forward","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nstart -->|same| right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/same"]],"file":true},
+{"id":"route_condition_reverse","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| right\nstart -->|same| left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/same"]]},
+{"id":"route_condition_repeat","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nstart -->|same| left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"next":["left"],"branches":{"same":"left"}}}},
+{"id":"route_condition_third","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nthird\nstart -->|same| left\nstart -->|same| left\nstart -->|same| right\nstart -->|same| right\nstart -->|same| third\nstart -->|same| left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/7/node/start/branches/same"]]},
+{"id":"route_error_forward","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -.-> left\nstart -.-> right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/error"]],"file":true},
+{"id":"route_error_reverse","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -.-> right\nstart -.-> left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/error"]]},
+{"id":"route_error_repeat","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -.-> left\nstart -.-> left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"next":["left"],"error":"left"}}},
+{"id":"route_error_third","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nthird\nstart -.-> left\nstart -.-> left\nstart -.-> right\nstart -.-> right\nstart -.-> third\nstart -.-> left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/7/node/start/error"]]},
+{"id":"route_sorted_first_error","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|first| left\nstart -.-> left\n%% retained line\n%% retained line\n%% retained line\nstart -->|first| right\nstart -.-> right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/10/node/start/error"],["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/9/node/start/branches/first"]],"file":true},
+{"id":"route_error_label_separate","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|error| left\nstart -.-> left\nstart -.-> right\nstart -->|error| right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/6/node/start/error"],["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/7/node/start/branches/error"]]},
+{"id":"route_distinct_sources_and_labels","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nstart -->|other| right\nleft -->|same| right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"next":["left"],"branches":{"same":"left","other":"right"}},"left":{"next":["right"],"branches":{"same":"right"}}}},
+{"id":"route_distinct_graphs","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nstart --> invoke","helper":"graph TD\nstart -->|same| helper_end"},"functions":{"start":{"step1":"Process the input."},"invoke":{"step1":"RUN aisop.helper"}}}}],"expected":[]},
+{"id":"route_group_normal","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart\npeer\nright\nleft\nstart & peer --> right & left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"next":["right","left"]},"peer":{"next":["right","left"]}}},
+{"id":"route_group_condition","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart\npeer\nright\nleft\nstart & peer -->|shared| left & right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/6/node/peer/branches/shared"],["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/6/node/start/branches/shared"]]},
+{"id":"route_group_error","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart\npeer\nright\nleft\nstart & peer -.-> left & right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/6/node/peer/error"],["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/6/node/start/error"]]},
+{"id":"route_group_condition_sources","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart\npeer\nright\nleft\nstart & peer -->|shared| left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"branches":{"shared":"left"}},"peer":{"branches":{"shared":"left"}}}},
+{"id":"route_group_error_sources","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart\npeer\nright\nleft\nstart & peer -.-> left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"error":"left"},"peer":{"error":"left"}}},
+{"id":"route_group_condition_same_target","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart\npeer\nright\nleft\nstart -->|shared| left & left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"branches":{"shared":"left"}}}},
+{"id":"route_group_error_same_target","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart\npeer\nright\nleft\nstart -.-> left & left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"error":"left"}}},
+{"id":"route_single_group_normal","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart\nright\nleft\nstart --> right & left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"next":["right","left"]}}},
+{"id":"route_single_group_condition","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|shared| left & right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/4/node/start/branches/shared"]]},
+{"id":"route_single_group_error","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -.-> left & right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/4/node/start/error"]]},
+{"id":"route_short_long","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nstart -- same --> right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/same"]]},
+{"id":"route_trim_and_outer_quotes","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->| same | left\nstart -- 'same' --> right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/same"]]},
+{"id":"route_quoted_inner_space","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nstart -- ' same ' --> right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"next":["left"],"branches":{"same":"left"," same ":"right"}}}},
+{"id":"route_pointer_escape","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|route~/ok| left\nstart -->|route~/ok| right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/route~0~1ok"]]},
+{"id":"route_empty_label_conflict","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|| left\nstart -->|\"\"| right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/"]]},
+{"id":"route_empty_label_separate","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|| right\nstart -.-> right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"next":["left"],"branches":{"":"right"},"error":"right"}}},
+{"id":"route_key_proto_repeat","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|__proto__| left\nstart -->|__proto__| left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"next":["left"],"branches":{"__proto__":"left"}}}},
+{"id":"route_key_proto_conflict","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|__proto__| left\nstart -->|__proto__| right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/__proto__"]]},
+{"id":"route_key_constructor_repeat","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|constructor| left\nstart -->|constructor| left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"next":["left"],"branches":{"constructor":"left"}}}},
+{"id":"route_key_constructor_conflict","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|constructor| left\nstart -->|constructor| right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/constructor"]]},
+{"id":"route_escaped_quote_equal","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|\"a\\\"b\"| left\nstart -- 'a\\\"b' --> right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/a\\\"b"]]},
+{"id":"route_escaped_quote_distinct","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|\"a\\\"b\"| left\nstart -- 'a\"b' --> right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"next":["left"],"branches":{"a\\\"b":"left","a\"b":"right"}}}},
+{"id":"route_partial_middle","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nleft[unfinished\nstart -->|same| right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["WARNING","AISOP_W_SUBGRAPH_PARSE_PARTIAL","/user/content/aisop/main/line/5"],["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/6/node/start/branches/same"]]},
+{"id":"route_partial_middle_crlf","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\r\nstart --> left\r\nleft --> right\r\nstart -->|same| left\r\nleft[unfinished\r\nstart -->|same| right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["WARNING","AISOP_W_SUBGRAPH_PARSE_PARTIAL","/user/content/aisop/main/line/5"],["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/6/node/start/branches/same"]]},
+{"id":"route_partial_before","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nleft[unfinished\nstart -->|same| left\nstart -->|same| right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["WARNING","AISOP_W_SUBGRAPH_PARSE_PARTIAL","/user/content/aisop/main/line/4"],["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/6/node/start/branches/same"]]},
+{"id":"route_partial_after","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nstart -->|same| right\nleft[unfinished"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/same"],["WARNING","AISOP_W_SUBGRAPH_PARSE_PARTIAL","/user/content/aisop/main/line/6"]]},
+{"id":"route_discard_incomplete_lf","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nstart -->|same| right --> left[unfinished"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["WARNING","AISOP_W_SUBGRAPH_PARSE_PARTIAL","/user/content/aisop/main/line/5"]],"routes":{"start":{"next":["left"],"branches":{"same":"left"}}}},
+{"id":"route_discard_incomplete_crlf","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\r\nstart --> left\r\nleft --> right\r\nstart -->|same| left\r\nstart -->|same| right --> left[unfinished"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["WARNING","AISOP_W_SUBGRAPH_PARSE_PARTIAL","/user/content/aisop/main/line/5"]],"routes":{"start":{"next":["left"],"branches":{"same":"left"}}}},
+{"id":"route_unused_warning","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nstart -->|same| right","helper":"graph TD\nhelper_node((End))"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["WARNING","AISOP_W_SUBGRAPH_UNUSED","/user/content/aisop/helper"],["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/same"]]}
+]'''
+
+
+def test_diagnostic_order():
+    from flow_runtime import check
+
+    def diagnostic(code, location, message):
+        return {
+            "severity": "ERROR",
+            "code": "AISOP_E_SUBGRAPH_" + code,
+            "location": location,
+            "message": message,
+        }
+
+    def assert_error(action, expected):
+        message = f"{expected['code']} at {expected['location']}: {expected['message']}"
+        try:
+            action()
+        except ValueError as error:
+            assert type(error) is ValueError and str(error) == message, (str(error), message)
+        else:
+            raise AssertionError(f"Expected {message}")
+
+    s1_bytes = (
+        b"[\n"
+        b'  {"role":"system","content":{"protocol":"AISOP V1.0.0",'
+        b'"axiom_0":"Human_Sovereignty_and_Wellbeing","id":"diagnostic_order",'
+        b'"name":"Diagnostic order","version":"1.0.0","flow_format":"jsonflow"}},\n'
+        b'  {"role":"user","content":{"functions":{}}}\n'
+        b"]\n"
+    )
+    s1 = json.loads(s1_bytes)
+    missing_main = diagnostic("SHAPE", "/user/content/aisop", "Expected graph object containing main")
+    assert check(s1) == [
+        missing_main,
+        diagnostic("SHAPE", "/user/content/instruction", "Required string field"),
+    ], "S1"
+    assert_error(lambda: validate(s1), missing_main)
+    with tempfile.TemporaryDirectory(prefix="aisop-diagnostic-order-") as directory:
+        filename = os.path.join(directory, "s1.aisop.json")
+        with open(filename, "wb") as stream:
+            stream.write(s1_bytes)
+        assert_error(lambda: load(filename), missing_main)
+
+    s2 = json.loads(s1_bytes)
+    del s2[0]["content"]["axiom_0"]
+    del s2[0]["content"]["flow_format"]
+    s2[1]["content"] = {
+        "instruction": "RUN aisop.main",
+        "aisop": {"main": {"entry": {"delegate_to": "outside"}}},
+    }
+    queries = []
+
+    def resolver(target):
+        queries.append(target)
+        return True
+
+    missing_axiom = diagnostic("SHAPE", "/system/content/axiom_0", "Required string field")
+    assert check(s2, resolver=resolver) == [
+        missing_axiom,
+        diagnostic("SHAPE", "/system/content/axiom_0", "Invalid foundation value"),
+        diagnostic("FORMAT", "/system/content/flow_format", "Required graph format"),
+        diagnostic("SHAPE", "/system/content/flow_format", "Required string field"),
+        diagnostic("SHAPE", "/user/content/functions", "Expected function object"),
+    ], "S2"
+    assert queries == [], ("S2", queries)
+    assert_error(lambda: validate(s2), missing_axiom)
+
+    s3 = json.loads(s1_bytes)
+    s3[0]["content"]["params"] = json.loads(r'{"\uD800\uDC00":"string","\uE000":"string"}')
+    s3[1]["content"] = {"instruction": "RUN aisop.main", "aisop": {}, "functions": {}}
+    invalid_parameter = "Invalid parameter name or type"
+    bmp_key = diagnostic("PARAMS", "/system/content/params/\uE000", invalid_parameter)
+    assert check(s3) == [
+        bmp_key,
+        diagnostic("PARAMS", "/system/content/params/\U00010000", invalid_parameter),
+        missing_main,
+    ], "S3"
+    assert_error(lambda: validate(s3), bmp_key)
+    print("  [PASS] diagnostic order: S1/S2/S3 and S1 load")
+
+
+def test_mermaid_route_conflicts():
+    from flow_runtime import check
+
+    def assert_validation(action, first_error, case_id):
+        if first_error is None:
+            action()
+            return
+        _, code, location = first_error
+        try:
+            action()
+        except ValueError as error:
+            assert type(error) is ValueError and str(error).startswith(
+                f"{code} at {location}:"
+            ), (case_id, str(error))
+        else:
+            raise AssertionError((case_id, "Expected route conflict"))
+
+    cases = json.loads(ROUTE_CONFLICT_CASES_TEXT)
+    for case in cases:
+        data = case["data"]
+        for standalone in (False, True):
+            diagnostics = [[item[key] for key in ("severity", "code", "location")]
+                           for item in check(data, standalone=standalone)]
+            assert diagnostics == case["expected"], (case["id"], standalone, diagnostics, case["expected"])
+        first_error = next((issue for issue in case["expected"] if issue[0] == "ERROR"), None)
+        assert_validation(lambda: validate(data), first_error, case["id"])
+        if case.get("file"):
+            with tempfile.TemporaryDirectory() as directory:
+                filename = os.path.join(directory, "routes.aisop.json")
+                with open(filename, "w", encoding="utf-8") as stream:
+                    json.dump(data, stream, ensure_ascii=False)
+                assert_validation(lambda: load(filename), first_error, case["id"])
+        if "routes" in case:
+            nodes = parse_mermaid(get_tasks(data)["main"])["nodes"]
+            for name, route in case["routes"].items():
+                assert nodes[name] == route, (case["id"], name, nodes[name], route)
+    print(f"  [PASS] Mermaid routes: {len(cases)} shared cases")
+
+
+JSON_FLOW_NEXT_CASES_TEXT = r'''[
+{"id":"next_topology_mermaid","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> fork\nfork --> right & left\nright((End))\nleft((End))"},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[]},
+{"id":"next_topology_jsonflow","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["fork"]},"fork":{"next":["right","left"]},"right":{},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[]},
+{"id":"next_omitted_terminal","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[]},
+{"id":"next_omitted_branches","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"branches":{"ready":"left"}},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[]},
+{"id":"next_serial","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["left"]},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[]},
+{"id":"next_parallel_order","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["right","left"]},"right":{},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[]},
+{"id":"next_empty","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":[]}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next"]]},
+{"id":"next_empty_with_branches","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":[],"branches":{"ready":"left"}},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next"]]},
+{"id":"next_repeat","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["left","left"]},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next/1"]]},
+{"id":"next_first_repeat_only","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["right","left","right","left"]},"right":{},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next/2"]]},
+{"id":"next_exact_names","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["left","Left","left"]},"left":{},"Left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next/2"]]},
+{"id":"next_wrong_container","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":null},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next"]],"skip_view":true},
+{"id":"next_wrong_member","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":[null]},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next/0"]]},
+{"id":"next_unknown_targets","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["missing","missing"]},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_LOCAL_EDGE","/user/content/aisop/main/start/next/0"],["ERROR","AISOP_E_SUBGRAPH_LOCAL_EDGE","/user/content/aisop/main/start/next/1"]]},
+{"id":"next_invalid_declared_name","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["bad-name","bad-name"]},"bad-name":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_NAME","/user/content/aisop/main/bad-name"]]},
+{"id":"next_member_then_duplicate","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":[null,"left","left"]},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next/0"],["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next/2"]]},
+{"id":"next_hybrid_positive","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"hybrid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["left"]},"left":{}},"helper":"graph TD\nforeign((End))"},"functions":{"start":{"step1":"RUN aisop.helper"}}}}],"expected":[]},
+{"id":"next_hybrid_cross_graph","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"hybrid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["foreign","left","foreign","left"]},"left":{}},"helper":"graph TD\nforeign((End))"},"functions":{"start":{"step1":"RUN aisop.helper"}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_LOCAL_EDGE","/user/content/aisop/main/start/next/0"],["ERROR","AISOP_E_SUBGRAPH_LOCAL_EDGE","/user/content/aisop/main/start/next/2"],["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next/3"]],"resolver":true},
+{"id":"next_hybrid_partial","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"hybrid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["foreign","left","foreign","left"]},"left":{}},"helper":"graph TD\nforeign((End))\nforeign[unfinished"},"functions":{"start":{"step1":"RUN aisop.helper"}}}}],"expected":[["WARNING","AISOP_W_SUBGRAPH_PARSE_PARTIAL","/user/content/aisop/helper/line/3"],["ERROR","AISOP_E_SUBGRAPH_LOCAL_EDGE","/user/content/aisop/main/start/next/0"],["ERROR","AISOP_E_SUBGRAPH_LOCAL_EDGE","/user/content/aisop/main/start/next/2"],["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next/3"]]},
+{"id":"next_mismatch_mermaid_declared","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":[]}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_FORMAT","/user/content/aisop/main"],["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next"]]},
+{"id":"next_mismatch_jsonflow_declared","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft((End))"},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_FORMAT","/user/content/aisop/main"]]},
+{"id":"next_mermaid_normal_dedup","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> right & left\nstart --> right\nstart --> left\nright((End))\nleft((End))"},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[]},
+{"id":"next_mermaid_conflict_partial","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nstart -->|same| right\nleft[unfinished"},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/same"],["WARNING","AISOP_W_SUBGRAPH_PARSE_PARTIAL","/user/content/aisop/main/line/6"]]},
+{"id":"next_multiple_errors_order","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["right","a","b","c","d","e","f","g","h","missing","right"]},"right":{},"a":{},"b":{},"c":{},"d":{},"e":{},"f":{},"g":{},"h":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next/10"],["ERROR","AISOP_E_SUBGRAPH_LOCAL_EDGE","/user/content/aisop/main/start/next/9"]]}
+]'''
+
+
+def test_json_flow_next():
+    from pathlib import Path
+
+    from flow_runtime import check
+
+    cases = json.loads(JSON_FLOW_NEXT_CASES_TEXT)
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "next.aisop.json"
+        for case in cases:
+            case_id = case["id"]
+            raw = json.dumps(case["data"], separators=(",", ":")).encode("utf-8")
+            path.write_bytes(raw)
+
+            for standalone in (False, True):
+                data = json.loads(raw)
+                issues = check(data, standalone=standalone)
+                diagnostics = [[item["severity"], item["code"], item["location"]] for item in issues]
+                assert diagnostics == case["expected"], (case_id, standalone, diagnostics)
+                assert data == case["data"], case_id
+
+            if case.get("resolver"):
+                resolver_calls = []
+                def resolver(target):
+                    resolver_calls.append(target)
+                    return True
+                data = json.loads(raw)
+                issues = check(data, resolver=resolver)
+                diagnostics = [[item["severity"], item["code"], item["location"]] for item in issues]
+                assert diagnostics == case["expected"] and not resolver_calls, case_id
+                assert data == case["data"], case_id
+
+            data = json.loads(raw)
+            first = next((issue for issue in case["expected"] if issue[0] == "ERROR"), None)
+            for action in (lambda: validate(data), lambda: load(path)):
+                try:
+                    action()
+                except ValueError as error:
+                    assert first and type(error) is ValueError, (case_id, error)
+                    assert str(error).startswith(f"{first[1]} at {first[2]}:"), (case_id, error)
+                else:
+                    assert first is None, (case_id, first)
+            assert data == case["data"] and path.read_bytes() == raw, case_id
+    print(f"  [PASS] JSON Flow next: {len(cases)} shared cases")
+
+
+def test_json_flow_next_host_lists():
+    from flow_runtime import check
+
+    class HostNextList(list):
+        def __bool__(self):
+            raise AssertionError("next validation must not call host list truthiness")
+
+        def __len__(self):
+            raise AssertionError("next validation must not call host list length")
+
+    case = next(entry for entry in json.loads(JSON_FLOW_NEXT_CASES_TEXT) if entry["id"] == "next_serial")
+    location = "/user/content/aisop/main/start/next"
+    for values, suffix in ((["left"], None), ([], ""), (["left", "left"], "/1")):
+        data = json.loads(json.dumps(case["data"]))
+        node = data[1]["content"]["aisop"]["main"]["start"]
+        host = HostNextList(values)
+        node["next"] = host
+        expected = [] if suffix is None else [
+            ["ERROR", "AISOP_E_SUBGRAPH_SHAPE", location + suffix],
+        ]
+        for standalone in (False, True):
+            diagnostics = [[item["severity"], item["code"], item["location"]]
+                           for item in check(data, standalone=standalone)]
+            assert diagnostics == expected, (values, standalone, diagnostics)
+        if suffix is None:
+            assert validate(data) is None
+        else:
+            try:
+                validate(data)
+            except ValueError as error:
+                assert type(error) is ValueError
+                assert str(error).startswith(f"AISOP_E_SUBGRAPH_SHAPE at {location + suffix}:")
+            else:
+                raise AssertionError(("host next must be rejected", values))
+        assert node["next"] is host and [value for value in host] == values
+    print("  [PASS] JSON Flow next: 3 host list cases")
+
+
 def test_subgraph_call_api():
     from flow_runtime import parse_call, list_graphs
     assert parse_call(" RUN aisop.extract -> result ") == {"target": "extract", "store": "result"}
@@ -1125,7 +1545,33 @@ def test_subgraph_mermaid_subset():
             parsed = parse_mermaid(case["data"][1]["content"]["aisop"]["main"])
             assert list(parsed["nodes"]) == ["a", "b"], case["id"]
             assert parsed["nodes"]["a"]["next"] == ["b"], case["id"]
-    print("  [PASS] subgraphs: five arrows, groups, quotes and standalone nodes")
+    from flow_runtime import check
+
+    data = json.loads(json.dumps(next(item for item in SUBGRAPH_CASES if item["id"] == "rev_plan_1")["data"]))
+    graphs = data[1]["content"]["aisop"]
+    for endpoint in ('a[x][y]', 'a["x"] extra[y]', 'a{x}{y}', 'a((First))((Second))'):
+        graphs["main"] = "graph TD\na --> b((End))\n" + endpoint
+        assert parse_mermaid(graphs["main"])["node_labels"] == {"b": "End"}, endpoint
+        issues = check(data, standalone=True)
+        assert [(item["code"], item["location"]) for item in issues] == [
+            ("AISOP_W_SUBGRAPH_PARSE_PARTIAL", "/user/content/aisop/main/line/3")
+        ], endpoint
+
+    graphs["main"] = "graph TD\na[list [1] ok] --> b((f(x)))"
+    assert parse_mermaid(graphs["main"])["node_labels"] == {"a": "list [1] ok", "b": "f(x)"}
+    assert not check(data, standalone=True)
+
+    graphs["main"] = "graph TD\na --> b((End))\na[RUN aisop.helper]\na[aisop.helper extra]\na[Last]"
+    assert parse_mermaid(graphs["main"])["node_labels"] == {"a": "Last", "b": "End"}
+    issues = check(data, standalone=True)
+    assert [(item["code"], item["location"]) for item in issues] == [
+        ("AISOP_E_SUBGRAPH_CALL_SYNTAX", "/user/content/aisop/main/line/3/node/a"),
+        ("AISOP_E_SUBGRAPH_CALL_SYNTAX", "/user/content/aisop/main/line/4/node/a"),
+    ]
+    graphs["main"] = "graph TD\na --> b((End))\na[First]\na[Last]"
+    assert parse_mermaid(graphs["main"])["node_labels"] == {"a": "Last", "b": "End"}
+    assert not check(data, standalone=True)
+    print("  [PASS] subgraphs: arrows, groups, shapes and every label occurrence")
 
 
 def test_subgraph_safe_keys():
@@ -1529,6 +1975,186 @@ def test_stage2_api_boundaries():
         assert load(path)[0]["content"]["_probe"] == nested
     print("  [PASS] stage two: actual-value, Unicode-location, native-IO and fresh-tree boundaries")
 
+def test_stage3_static_contract():
+    from flow_runtime import check
+
+    def program(function):
+        return [
+            {"role": "system", "content": {
+                "protocol": "AISOP V1.0.0", "axiom_0": "Human_Sovereignty_and_Wellbeing",
+                "id": "binding_proof", "name": "Binding proof", "version": "1.0.0",
+                "flow_format": "jsonflow", "params": {"declared": "string"},
+            }},
+            {"role": "user", "content": {
+                "instruction": "RUN aisop.main", "aisop": {"main": {"start": {}}},
+                "functions": {"start": function},
+            }},
+        ]
+
+    prefix = "/user/content/functions/start"
+    output_warning = {
+        "severity": "WARNING", "code": "AISOP_W_SUBGRAPH_OUTPUT_MAPPING",
+        "location": prefix + "/output_mapping",
+        "message": "Configuration-only inline node has no explicit output to map",
+    }
+    filter_warning = {
+        "severity": "WARNING", "code": "AISOP_W_SUBGRAPH_CONTEXT_FILTER",
+        "location": prefix + "/context_filter/include/1",
+        "message": "Filtered name has no declared input at the fresh main entry",
+    }
+    positive = program({
+        "output_mapping": "result",
+        "context_filter": {"include": ["declared", "misspelling", "system_prompt", "state"]},
+    })
+    assert check(positive) == [filter_warning, output_warning]
+    validate(positive)
+    assert check(program({"context_filter": {"exclude": ["misspelling"]}})) == [{
+        **filter_warning, "location": prefix + "/context_filter/exclude/0",
+    }]
+
+    for function in (
+        {"context_filter": {"include": ["declared"]}},
+        {"output_mapping": "result", "step1": "Produce a business result"},
+        {"output_mapping": "result", "execute_mode": "agent"},
+        {"output_mapping": "result", "context_filter": {"include": ["dynamic.path"]}},
+        {"output_mapping": "result", "context_filter": {"include": ["a"], "exclude": ["b"]}},
+    ):
+        assert check(program(function)) == [], function
+
+    mapped = program({"output_mapping": "result", "map": {"items_path": "state.items", "iterator": "item"}})
+    mapped[1]["content"]["functions"]["item"] = {"step1": "Process the current item"}
+    assert check(mapped) == []
+    assert validate(mapped) is None
+
+    opaque = program({"output_mapping": "result", "context_filter": {"include": ["field"]}})
+    opaque[1]["content"]["user_input"] = "Supply field through an explicitly agreed input format"
+    assert check(opaque) == []
+
+    prior_context = program({"context_filter": {"include": ["field"]}})
+    prior_context[1]["content"]["aisop"]["main"] = {
+        "start": {"next": ["later"]}, "later": {"next": ["start"]},
+    }
+    prior_context[1]["content"]["functions"]["later"] = {"step1": "sys.state.set('field', 'value')"}
+    assert check(prior_context) == []
+
+    delegate = program({"output_mapping": "result"})
+    delegate[1]["content"]["aisop"] = {
+        "main": {"start": {"delegate_to": "part"}}, "part": {"sub_end": {}},
+    }
+    assert check(delegate) == []
+
+    invalid = program({"output_mapping": "result", "step2": 42})
+    assert [item["code"] for item in check(invalid)] == ["AISOP_E_SUBGRAPH_STEP_VALUE"]
+
+    class HostParams(dict):
+        pass
+
+    host_params = program({"context_filter": {"include": ["field"]}})
+    host_params[0]["content"]["params"] = HostParams()
+    assert check(host_params) == []
+
+    class HostString(str):
+        def __ne__(self, other):
+            raise RuntimeError("Host string compared by the static proof")
+
+    class HostFilterKey(str):
+        __hash__ = str.__hash__
+
+        def __eq__(self, other):
+            raise RuntimeError("Host filter key compared by the static proof")
+
+    host_instruction = program({"output_mapping": "result"})
+    host_instruction[1]["content"]["instruction"] = HostString("RUN aisop.main")
+    host_execute_mode = program({"output_mapping": "result", "execute_mode": HostString("inline")})
+    host_filter = program({"output_mapping": "result", "context_filter": {HostFilterKey("include"): ["field"]}})
+    for host_program in (host_instruction, host_execute_mode, host_filter):
+        assert check(host_program) == []
+        assert validate(host_program) is None
+
+    assert type(SYS_ERROR_TYPES) is frozenset
+    assert SYS_ERROR_TYPES == {
+        "confirm_rejected", "confirm_timeout", "assertion_error", "command_error",
+        "command_timeout", "io_error", "input_unavailable",
+    }
+    print("  [PASS] stage three: provable binding warnings and sys-only error set")
+
+
+def test_entry_and_map_iterator_contract():
+    from flow_runtime import check
+
+    def program(instruction="RUN aisop.main"):
+        data = json.loads(json.dumps(SUBGRAPH_CASES[0]["data"]))
+        data[1]["content"]["instruction"] = instruction
+        return data
+
+    def map_program(config):
+        data = program()
+        data[1]["content"]["functions"]["start"] = {"map": config}
+        return data
+
+    def assert_invalid(data, location, message):
+        code = "AISOP_E_SUBGRAPH_SHAPE"
+        assert check(data) == [{
+            "severity": "ERROR", "code": code, "location": location, "message": message,
+        }]
+        try:
+            validate(data)
+        except ValueError as error:
+            assert str(error) == f"{code} at {location}: {message}"
+        else:
+            assert False, location
+
+    entry_location = "/user/content/instruction"
+    entry_message = "Expected RUN aisop.main as the top-level instruction"
+    exterior_whitespace = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+    for instruction in ("RUN aisop.main", exterior_whitespace + "RUN aisop.main" + exterior_whitespace):
+        data = program(instruction)
+        assert check(data) == []
+        assert validate(data) is None
+    for char in "\u001c\u001d\u001e\u001f\u0085\ufeff":
+        for instruction in (char + "RUN aisop.main", "RUN aisop.main" + char):
+            assert_invalid(program(instruction), entry_location, entry_message)
+    for instruction in ("", "Do the work", "run aisop.main", "RUN aisop.Main", "RUN aisop.helper",
+                        "RUN\taisop.main", "RUN\naisop.main", "RUN  aisop.main", "RUN\u00a0aisop.main", "RUN aisop.main -> result"):
+        assert_invalid(program(instruction), entry_location, entry_message)
+    for instruction in (None, 7, [], {}):
+        assert_invalid(program(instruction), entry_location, "Required string field")
+    missing_entry = program()
+    del missing_entry[1]["content"]["instruction"]
+    assert_invalid(missing_entry, entry_location, "Required string field")
+
+    map_location = "/user/content/functions/start/map"
+    iterator_location = map_location + "/iterator"
+    for config in (None, [], "item"):
+        assert_invalid(map_program(config), map_location, "Expected configuration object")
+    assert_invalid(map_program({}), iterator_location, "Expected iterator function name")
+    for iterator in (None, 7, ["item"], {"name": "item"}, "", " item", "item ", "item-name", "3item"):
+        assert_invalid(map_program({"iterator": iterator}), iterator_location, "Expected iterator function name")
+    for iterator in ("missing", "constructor", "toString", "__proto__"):
+        assert_invalid(map_program({"iterator": iterator}), iterator_location, "Iterator function is not declared")
+    for iterator in ("item", "constructor", "toString", "__proto__"):
+        data = map_program({"iterator": iterator, "items_path": 42})
+        data[1]["content"]["functions"][iterator] = {}
+        assert check(data) == []
+        assert validate(data) is None
+
+    bad_local_step = map_program({"iterator": "missing"})
+    bad_local_step[1]["content"]["functions"]["start"]["step1"] = "RUN aisop.main"
+    diagnostics = check(bad_local_step)
+    assert [(issue["severity"], issue["code"], issue["location"]) for issue in diagnostics] == [
+        ("ERROR", "AISOP_E_SUBGRAPH_CALL_MAIN", "/user/content/aisop/main/start/functions/step1"),
+        ("ERROR", "AISOP_E_SUBGRAPH_SHAPE", iterator_location),
+    ]
+
+    indirect = next(case["data"] for case in SUBGRAPH_CASES if case["id"] == "semantic_map_indirect")
+    assert check(indirect, standalone=True) == [{
+        "severity": "WARNING", "code": "AISOP_W_SUBGRAPH_PARSE_PARTIAL",
+        "location": "/user/content/aisop/main/start", "message": "Indirect map calls are not expanded",
+    }]
+    assert validate(indirect) is None
+    print("  [PASS] subgraphs: top-level instruction and declared map iterator")
+
+
 if __name__ == "__main__":
     print("AISOP V1.0.0 — Testing all utilities:\n")
     test_parse_mermaid_basic()
@@ -1575,6 +2201,9 @@ if __name__ == "__main__":
     test_eval_expression_logical_not()
     test_eval_expression_combined_logic()
     test_parse_sys_call_validation()
+    test_sys_call_extra_closing_parenthesis()
+    test_initial_bare_mermaid_headers()
+    test_system_call_candidate_diagnostics()
     test_eval_expression_string_with_operators()
     test_eval_expression_string_comparison()
     test_valid_sys_calls_count()
@@ -1582,6 +2211,10 @@ if __name__ == "__main__":
 
     print("\nSubgraph contract tests:\n")
     test_subgraph_contract_cases()
+    test_diagnostic_order()
+    test_mermaid_route_conflicts()
+    test_json_flow_next()
+    test_json_flow_next_host_lists()
     test_subgraph_call_api()
     test_subgraph_mermaid_subset()
     test_subgraph_safe_keys()
@@ -1594,4 +2227,6 @@ if __name__ == "__main__":
     test_stage2_expression_contract()
     test_stage2_raw_json_contract()
     test_stage2_api_boundaries()
+    test_stage3_static_contract()
+    test_entry_and_map_iterator_contract()
     print("\nAll subgraph tests passed!")

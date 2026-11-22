@@ -10,7 +10,7 @@ The same flow expressed in both formats below is a representation-only illustrat
 graph TD
     N1{match} -->|matched| N2[execute_function]
     N1 -->|uncertain| N4[classify_function]
-    N2 --> N3[end_function]
+    N2 --> N3((end_function))
     N4 --> N2
 ```
 
@@ -43,7 +43,7 @@ Token counts depend on the tokenizer, labels, workflow structure and serializati
 
 - **Complex flows** (join, parallel, delegate, error routing) — explicit fields such as `wait_for` can aid structural inspection; both notations follow the same AISOP semantics
 - **Programmatic processing** — JSON can be directly parsed and validated by code; Mermaid requires string parsing
-- **Sub-tasks** — `delegate_to` and `wait_for` fields are more explicit than Mermaid node labels
+- **Sub-tasks** — JSON Flow names the callee through `delegate_to`.
 - **Structured validation** — object fields can be checked directly; structural validation alone does not prove runtime safety or human confirmation
 
 ## Conclusion
@@ -55,7 +55,7 @@ Token counts depend on the tokenizer, labels, workflow structure and serializati
 | Cost-sensitive deployments | Measure both | Tokenizer, serialization and workflow dependent |
 | Programmatic flow generation | JSON Flow | Native JSON, easy to build/validate |
 
-Both formats share the same function definitions and metadata. The choice depends on flow complexity and deployment priorities. Both can coexist in the same program.
+Both formats share the same function definitions and metadata. The choice depends on flow complexity and deployment priorities. Declare `flow_format: "hybrid"` when both representations appear in one program.
 
 The reference libraries inspect a finite Mermaid subset and do not execute business flows or provide a complete bidirectional converter. Partial parsing or static success is not a runtime guarantee.
 

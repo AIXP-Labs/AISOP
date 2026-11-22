@@ -41,3 +41,7 @@ Align Axiom 0: Human Sovereignty and Wellbeing. Version: AISOP V1.0.0. www.aisop
 ## Partial Supersession — 2026-11-16
 
 Only the category-matching portion of the historical error-routing decision above is superseded. Current matching is exact type, default, the current graph's Mermaid/JSON error edge, then the parent caller; only an unhandled outermost main error terminates execution. See specification §5.2.4 and §6.12. Custom error names remain exact matches; no implicit timeout category exists. All other decisions and the original historical text remain in force.
+
+## Clarification — 2026-11-21
+
+The six-item count in Consequences records the historical state. The current Python and JavaScript references expose seven system-call error types in `SYS_ERROR_TYPES`, including `input_unavailable`. Specification §6.12 defines the broader set of standard errors, including the subgraph error `subgraph_not_found` and the node errors `output_mapping_error` and `join_merge_conflict`. Typed `on_error` keys match the exact error type under the 2026-11-16 routing clarification above.

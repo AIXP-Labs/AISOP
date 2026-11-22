@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "aisop-protocol"
 version = "1.0.0"
-description = "AISOP V1.0.0 reference runtime — zero-dependency parser and validator for .aisop.json files"
+description = "AISOP V1.0.0 zero-dependency reference parser and static checker for .aisop.json files"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.10"

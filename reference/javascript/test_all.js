@@ -419,6 +419,30 @@ function test_list_nodes() {
   assert.strictEqual(types.classify, "decision");
   assert.strictEqual(types.end_node, "end");
   assert.strictEqual(types.greet, "process");
+  const cases = [
+    {
+      declaration: "valueOf --> done((End))",
+      first: {name: "valueOf", type: "process", next: ["done"]},
+    },
+    {
+      declaration: "valueOf{Review} --> done((End))",
+      first: {name: "valueOf", type: "decision", next: ["done"]},
+    },
+    {
+      declaration: "work --> done",
+      first: {name: "work", type: "process", next: ["done"]},
+    },
+  ];
+  for (const {declaration, first} of cases) {
+    const data = [
+      structuredClone(SIMPLE_FLOW[0]),
+      {
+        role: "user",
+        content: {instruction: "RUN aisop.main", aisop: {main: "graph TD\n" + declaration}, functions: {}},
+      },
+    ];
+    assert.deepStrictEqual(listNodes(data), [first, {name: "done", type: "end"}], declaration);
+  }
   console.log("  [PASS] listNodes: correct node listing");
 }
 
@@ -683,6 +707,7 @@ function test_eval_expression_combined_logic() {
 }
 
 function test_parse_sys_call_validation() {
+  const {check} = require("./flow_runtime");
   const r1 = parseSysCall("sys.io.confirm('ok?')");
   assert(r1 !== null);
   assert.strictEqual(r1.valid, true);
@@ -694,7 +719,145 @@ function test_parse_sys_call_validation() {
   const r3 = parseSysCall("sys.run.bg('npm start') -> handle");
   assert(r3 !== null);
   assert.strictEqual(r3.valid, true);
-  console.log("  [PASS] parseSysCall: valid field checks VALID_SYS_CALLS");
+  const padded = "\u00a0sys.io.notify(\u2003'Ready'\u3000)\t->\tresult\u202f";
+  assert.strictEqual(classifyStep(padded), "sys_call");
+  assert.deepStrictEqual(parseSysCall(padded), {name: "sys.io.notify", args: "'Ready'", store: "result", valid: true});
+  for (const separator of ["\u0085", "\ufeff", "\u00a0"]) {
+    assert.strictEqual(parseSysCall("sys.io.notify('Ready') ->" + separator + "result"), null);
+  }
+  assert.strictEqual(parseSysCall("\ufeffsys.io.notify('Ready')"), null);
+
+  const program = load(path.join(__dirname, "example.aisop.json"));
+  const functions = program[1].content.functions;
+  const node = Object.keys(functions)[0];
+  for (const text of [padded, "Describe sys.io.nofity in the report"]) {
+    functions[node].step1 = text;
+    assert(!check(program).some(item => item.severity === "ERROR"));
+  }
+  functions[node].step1 = "\u2003sys.io.nofity('Ready')";
+  assert.deepStrictEqual(check(program).find(item => item.message === "Unknown AISOP system call name"), {
+    severity: "ERROR", code: "AISOP_E_SYS_CALL_UNKNOWN",
+    location: "/user/content/functions/" + node + "/step1", message: "Unknown AISOP system call name"
+  });
+  assert.throws(() => validate(program), /Unknown AISOP system call name/);
+  console.log("  [PASS] W handling and unknown system calls through check/validate");
+}
+
+function test_sys_call_extra_closing_parenthesis() {
+  const {check} = require("./flow_runtime");
+  const fs = require("fs"), os = require("os");
+  const syntax = "AISOP_E_SUBGRAPH_CALL_SYNTAX", unknown = "AISOP_E_SYS_CALL_UNKNOWN";
+  const location = "/user/content/functions/greet/step1";
+  const cases = [
+    ["sys.io.input('Label'))", syntax, "'Label')", null],
+    ["sys.io.select('Pick)', options=['a','b']))", syntax, "'Pick)', options=['a','b'])", null],
+    ["\tsys.io.input('Label'))\t", syntax, "'Label')", null],
+    ["sys.io.input('Label')", null, "'Label'", null],
+    ["sys.io.input('Label)') -> answer", null, "'Label)'", "answer"],
+    ["sys.llm.json('Extract', schema={items:['a)','b']}) -> result", null, "'Extract', schema={items:['a)','b']}", "result"],
+    ["sys.io.input('Label)')\t->\tanswer", null, "'Label)'", "answer"],
+    ["sys.not_registered('Label'))", unknown, "'Label')", null],
+    ["sys.io.input('Label') )", null, "'Label')", null],
+    ["sys.io.input('Label')))", null, "'Label'))", null],
+    ["sys.io.input('Label')) -> answer", null, "'Label')", "answer"],
+    ["sys.io.input('Label') -> answer))", null, "'Label') -> answer)", null],
+    ["sys.io.input('Label'))\u0085", syntax, null, null],
+  ];
+  const source = fs.readFileSync(path.join(__dirname, "example.aisop.json"), "utf8");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aisop-tail-"));
+  const file = path.join(dir, "sample.json");
+  try {
+    for (const [step, code, args, store] of cases) {
+      const data = JSON.parse(source);
+      data[1].content.functions.greet.step1 = step;
+      fs.writeFileSync(file, JSON.stringify(data), "utf8");
+      const message = code === unknown ? "Unknown AISOP system call name" : "Expected one whole sys call with valid syntax";
+      const expected = code ? [{severity: "ERROR", code, location, message}] : [];
+      assert.deepStrictEqual(check(data), expected, step);
+      assert.deepStrictEqual(check(data, null, true), expected, step);
+      const parsed = args === null ? null : {name: step.trim().split("(")[0], args, store, valid: code !== unknown};
+      assert.deepStrictEqual(parseSysCall(step), parsed, step);
+      if (code === null) {
+        assert.strictEqual(validate(data), undefined);
+        assert.deepStrictEqual(load(file), data);
+      } else {
+        for (const op of [() => validate(data), () => load(file)]) {
+          assert.throws(op, e => e.constructor === Error && e.message === code + " at " + location + ": " + message);
+        }
+      }
+    }
+  } finally {
+    fs.rmSync(file, {force: true});
+    fs.rmdirSync(dir);
+  }
+  console.log("  [PASS] sys call extra closing parenthesis");
+}
+
+function test_initial_bare_mermaid_headers() {
+  for (const header of ["graph", "graph;", "flowchart", "flowchart;"]) {
+    const graph = "\t\n %% heading\r\n " + header + " \nStart --> Done((Finish))";
+    assert.deepStrictEqual(Object.keys(parseMermaid(graph).nodes), ["Start", "Done"], header);
+  }
+  for (const graph of ["graph TD\ngraph\nStart --> flowchart", "Start --> flowchart\ngraph"]) {
+    const parsed = parseMermaid(graph).nodes;
+    assert(Object.prototype.hasOwnProperty.call(parsed, "graph"));
+    assert.deepStrictEqual(parsed.Start.next, ["flowchart"]);
+  }
+  assert.deepStrictEqual(Object.keys(parseMermaid("graph --> flowchart\nend --> subgraph").nodes),
+    ["graph", "flowchart", "end", "subgraph"]);
+  console.log("  [PASS] bare Mermaid headers are recognized only at the first graph statement");
+}
+
+function test_system_call_candidate_diagnostics() {
+  const {check} = require("./flow_runtime");
+  const program = load(path.join(__dirname, "example.aisop.json"));
+  const functions = program[1].content.functions;
+  const node = Object.keys(functions)[0];
+  const location = "/user/content/functions/" + node + "/step1";
+  const syntax = "AISOP_E_SUBGRAPH_CALL_SYNTAX", unknown = "AISOP_E_SYS_CALL_UNKNOWN";
+  const cases = [
+    ["sys.io.nofity('Ready'); RUN aisop.helper", [syntax, unknown]],
+    ["sys.io.notifé('Ready'); RUN aisop.helper", [syntax, unknown]],
+    ["sys.io.notify('Ready'); RUN aisop.helper", [syntax]],
+    ["sys.io.nofity('RUN aisop.helper')", [unknown]],
+    ["sys.io.notify('RUN aisop.helper')", []],
+    ["sys.io.nofity('Ready')\ufeff", [syntax, unknown]],
+    ["\u0085sys.io.nofity('Ready')", [syntax]],
+    ["sys.io.notify('Ready')\u00a0-> result", [syntax]],
+    ["sys.io.notify('Ready') ->\u00a0result", [syntax]],
+    ["sys.io.notify('Ready')\u00a0->\u00a0result", [syntax]],
+    ["sys.io.notify({'nested': [' ->\u00a0result', ')']})\u00a0-> result", [syntax]],
+    ["sys.io.notify({'nested': [' ->\u00a0result', ')']})->result", []],
+    ["sys.io.notify('Ready') -> café", []],
+    ["sys.io.notify('Ready') ->", []],
+    ["sys.io.notify \t('Ready')", [syntax]],
+    ["sys.io.not\u200cify('Ready')", [syntax]],
+    ["sys.io.notify\u200d('Ready')", [syntax]],
+    ["sys.io.notify('blend\u200ced\u200d')", []],
+    ["Describe sys.io.not\u200cify in the report", []],
+    ['sys.io.notify("line\u2028break", options=["a", "b"])', []],
+    ['sys.io.notify("bad\\q")', [syntax]],
+  ];
+  const errors = text => {
+    functions[node].step1 = text;
+    return check(program).filter(item => item.severity === "ERROR");
+  };
+  for (const [text, expected] of cases) {
+    const diagnostics = errors(text);
+    assert.deepStrictEqual(diagnostics.map(item => item.code), expected, text);
+    assert(diagnostics.every(item => item.location === location), text);
+  }
+
+  for (const name of ["notife\u0301", "notify\u0903", "\u0667\u0301",
+                      "\u{10400}", "\u{11f04}", "ｎｏｔｉｆｙ"])
+    assert.deepStrictEqual(errors("sys.io." + name + "('Ready')").map(item => item.code), [unknown], name);
+  for (const name of ["\u0301notify", "_\u0301notify", "notify\u20dd", "name\u2163",
+                      "name\u{2ebf0}", "name\u1c89", "name😀"])
+    assert.deepStrictEqual(errors("sys.io." + name + "('Ready')"), [], name);
+  assert.strictEqual(parseSysCall('sys.io.notify("line\u2028break")').args, '"line\u2028break"');
+  assert.strictEqual(parseSysCall('sys.io.notify("bad\\q")'), null);
+  assert.strictEqual(parseSysCall("sys.io.notify('Ready') -> café"), null);
+  console.log("  [PASS] system call candidates, ordered diagnostics, and Unicode boundaries");
 }
 
 function test_eval_expression_string_with_operators() {
@@ -719,6 +882,125 @@ function test_valid_sys_calls_count() {
   assert(VALID_SYS_CALLS.has("sys.run.bg"));
   assert(VALID_SYS_CALLS.has("sys.io.confirm"));
   assert(VALID_SYS_CALLS.has("sys.security.redact"));
+  function inspectCatalog(runtimePath, programs, expectedRegistration) {
+    const assert = require("node:assert/strict");
+    const modulePath = require.resolve(runtimePath);
+    const api = require(modulePath);
+    const {VALID_SYS_CALLS: view} = api;
+    const expectedOrder = [
+      "sys.io.confirm", "sys.io.input", "sys.io.select", "sys.io.notify", "sys.io.print", "sys.io.read", "sys.io.write",
+      "sys.run", "sys.run.timeout", "sys.run.bg", "sys.assert",
+      "sys.llm", "sys.llm.json", "sys.llm.classify", "sys.code.exec", "sys.code.eval",
+      "sys.state.get", "sys.state.set", "sys.state.save", "sys.state.load",
+      "sys.event.emit", "sys.event.wait", "sys.security.audit", "sys.security.redact",
+    ];
+    const names = ["sys.io.print", "sys.io.preview_only"];
+    const unknown = {
+      severity: "ERROR",
+      code: "AISOP_E_SYS_CALL_UNKNOWN",
+      location: "/user/content/functions/start/step1",
+      message: "Unknown AISOP system call name",
+    };
+    assert.strictEqual(Object.getPrototypeOf(view), Set.prototype);
+    const initialOrder = [...view];
+    assert.deepStrictEqual(initialOrder, expectedOrder);
+
+    const states = [];
+    function inspectState(state, expectedPublic) {
+      const publicView = api.VALID_SYS_CALLS;
+      assert.strictEqual(publicView, view, state);
+      const membership = [publicView.size, ...names.map(name => publicView.has(name))];
+      assert.deepStrictEqual(membership, expectedPublic, state);
+      const registration = expectedRegistration[states.length];
+      const calls = programs.map((program, i) => {
+        const step = program[1].content.functions.start.step1;
+        const diagnostics = api.check(program);
+        const parsed = api.parseSysCall(step);
+        assert.deepStrictEqual(diagnostics, registration[i] ? [] : [unknown], state + " check " + names[i]);
+        assert.deepStrictEqual(parsed, {name: names[i], args: "'ok'", store: null, valid: registration[i]},
+          state + " parse " + names[i]);
+        return {diagnostics, parsed};
+      });
+      states.push({state, membership, calls});
+    }
+
+    inspectState("initial", [24, true, false]);
+    assert.strictEqual(view.delete(names[0]), true);
+    inspectState("delete", [23, false, false]);
+    view.add(names[1]);
+    inspectState("add", [24, false, true]);
+    console.log(JSON.stringify({event: "sys-call-catalog-completed", module: modulePath, node: process.version, initialOrder, states}));
+  }
+
+  const system = {
+    protocol: "AISOP V1.0.0",
+    axiom_0: "Human_Sovereignty_and_Wellbeing",
+    id: "subgraph_test",
+    name: "Subgraph Test",
+    version: "1.0.0",
+    flow_format: "jsonflow",
+  };
+  const programs = ["sys.io.print('ok')", "sys.io.preview_only('ok')"].map(step1 => [
+    {role: "system", content: {...system}},
+    {role: "user", content: {instruction: "RUN aisop.main", aisop: {main: {start: {}}}, functions: {start: {step1}}}},
+  ]);
+  const modulePath = require.resolve("./flow_runtime");
+  const registration = [[true, false], [true, false], [true, false]];
+  const input = JSON.stringify(programs);
+  const args = [
+    "--input-type=commonjs", "-e",
+    `(${inspectCatalog.toString()})(process.argv[1], JSON.parse(require("node:fs").readFileSync(0, "utf8")), ${JSON.stringify(registration)});`,
+    "--", modulePath,
+  ];
+  const parentOrder = [...VALID_SYS_CALLS];
+  const {spawnSync} = require("node:child_process");
+  const {isDeepStrictEqual} = require("node:util");
+  const child = spawnSync(process.execPath, args, {input, timeout: 30_000});
+  if (child.error) {
+    if (child.error.code === "ETIMEDOUT") throw new Error("Call catalog child timed out");
+    throw new Error("Call catalog child failed to start");
+  }
+  if (child.signal !== null) throw new Error("Call catalog child was terminated");
+  if (child.status !== 0) throw new Error("Call catalog child exited unsuccessfully");
+
+  const proofText = child.stdout?.toString("utf8");
+  if (!proofText?.trim()) throw new Error("Call catalog proof is missing");
+  let proof;
+  try {
+    proof = JSON.parse(proofText);
+  } catch {
+    throw new Error("Call catalog proof is not valid JSON");
+  }
+
+  const calls = [
+    {
+      diagnostics: [],
+      parsed: {name: "sys.io.print", args: "'ok'", store: null, valid: true},
+    },
+    {
+      diagnostics: [{
+        severity: "ERROR",
+        code: "AISOP_E_SYS_CALL_UNKNOWN",
+        location: "/user/content/functions/start/step1",
+        message: "Unknown AISOP system call name",
+      }],
+      parsed: {name: "sys.io.preview_only", args: "'ok'", store: null, valid: false},
+    },
+  ];
+  const expectedProof = {
+    event: "sys-call-catalog-completed",
+    module: modulePath,
+    node: process.version,
+    initialOrder: parentOrder,
+    states: [
+      {state: "initial", membership: [24, true, false], calls},
+      {state: "delete", membership: [23, false, false], calls},
+      {state: "add", membership: [24, false, true], calls},
+    ],
+  };
+  if (!isDeepStrictEqual(proof, expectedProof)) throw new Error("Call catalog proof did not match");
+  assert.deepStrictEqual([...VALID_SYS_CALLS], parentOrder);
+
   console.log("  [PASS] VALID_SYS_CALLS: contains all 24 entries");
 }
 
@@ -737,6 +1019,9 @@ test_eval_expression_logical_or();
 test_eval_expression_logical_not();
 test_eval_expression_combined_logic();
 test_parse_sys_call_validation();
+test_sys_call_extra_closing_parenthesis();
+test_initial_bare_mermaid_headers();
+test_system_call_candidate_diagnostics();
 test_eval_expression_string_with_operators();
 test_eval_expression_string_comparison();
 test_valid_sys_calls_count();
@@ -1048,6 +1333,216 @@ function test_subgraph_contract_cases() {
   console.log("  [PASS] subgraphs: " + SUBGRAPH_CASES.length + " independent diagnostic cases and resolver positions");
 }
 
+const ROUTE_CONFLICT_CASES_TEXT = String.raw`[
+{"id":"route_condition_forward","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nstart -->|same| right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/same"]],"file":true},
+{"id":"route_condition_reverse","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| right\nstart -->|same| left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/same"]]},
+{"id":"route_condition_repeat","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nstart -->|same| left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"next":["left"],"branches":{"same":"left"}}}},
+{"id":"route_condition_third","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nthird\nstart -->|same| left\nstart -->|same| left\nstart -->|same| right\nstart -->|same| right\nstart -->|same| third\nstart -->|same| left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/7/node/start/branches/same"]]},
+{"id":"route_error_forward","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -.-> left\nstart -.-> right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/error"]],"file":true},
+{"id":"route_error_reverse","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -.-> right\nstart -.-> left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/error"]]},
+{"id":"route_error_repeat","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -.-> left\nstart -.-> left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"next":["left"],"error":"left"}}},
+{"id":"route_error_third","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nthird\nstart -.-> left\nstart -.-> left\nstart -.-> right\nstart -.-> right\nstart -.-> third\nstart -.-> left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/7/node/start/error"]]},
+{"id":"route_sorted_first_error","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|first| left\nstart -.-> left\n%% retained line\n%% retained line\n%% retained line\nstart -->|first| right\nstart -.-> right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/10/node/start/error"],["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/9/node/start/branches/first"]],"file":true},
+{"id":"route_error_label_separate","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|error| left\nstart -.-> left\nstart -.-> right\nstart -->|error| right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/6/node/start/error"],["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/7/node/start/branches/error"]]},
+{"id":"route_distinct_sources_and_labels","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nstart -->|other| right\nleft -->|same| right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"next":["left"],"branches":{"same":"left","other":"right"}},"left":{"next":["right"],"branches":{"same":"right"}}}},
+{"id":"route_distinct_graphs","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nstart --> invoke","helper":"graph TD\nstart -->|same| helper_end"},"functions":{"start":{"step1":"Process the input."},"invoke":{"step1":"RUN aisop.helper"}}}}],"expected":[]},
+{"id":"route_group_normal","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart\npeer\nright\nleft\nstart & peer --> right & left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"next":["right","left"]},"peer":{"next":["right","left"]}}},
+{"id":"route_group_condition","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart\npeer\nright\nleft\nstart & peer -->|shared| left & right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/6/node/peer/branches/shared"],["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/6/node/start/branches/shared"]]},
+{"id":"route_group_error","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart\npeer\nright\nleft\nstart & peer -.-> left & right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/6/node/peer/error"],["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/6/node/start/error"]]},
+{"id":"route_group_condition_sources","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart\npeer\nright\nleft\nstart & peer -->|shared| left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"branches":{"shared":"left"}},"peer":{"branches":{"shared":"left"}}}},
+{"id":"route_group_error_sources","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart\npeer\nright\nleft\nstart & peer -.-> left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"error":"left"},"peer":{"error":"left"}}},
+{"id":"route_group_condition_same_target","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart\npeer\nright\nleft\nstart -->|shared| left & left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"branches":{"shared":"left"}}}},
+{"id":"route_group_error_same_target","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart\npeer\nright\nleft\nstart -.-> left & left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"error":"left"}}},
+{"id":"route_single_group_normal","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart\nright\nleft\nstart --> right & left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"next":["right","left"]}}},
+{"id":"route_single_group_condition","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|shared| left & right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/4/node/start/branches/shared"]]},
+{"id":"route_single_group_error","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -.-> left & right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/4/node/start/error"]]},
+{"id":"route_short_long","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nstart -- same --> right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/same"]]},
+{"id":"route_trim_and_outer_quotes","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->| same | left\nstart -- 'same' --> right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/same"]]},
+{"id":"route_quoted_inner_space","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nstart -- ' same ' --> right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"next":["left"],"branches":{"same":"left"," same ":"right"}}}},
+{"id":"route_pointer_escape","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|route~/ok| left\nstart -->|route~/ok| right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/route~0~1ok"]]},
+{"id":"route_empty_label_conflict","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|| left\nstart -->|\"\"| right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/"]]},
+{"id":"route_empty_label_separate","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|| right\nstart -.-> right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"next":["left"],"branches":{"":"right"},"error":"right"}}},
+{"id":"route_key_proto_repeat","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|__proto__| left\nstart -->|__proto__| left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"next":["left"],"branches":{"__proto__":"left"}}}},
+{"id":"route_key_proto_conflict","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|__proto__| left\nstart -->|__proto__| right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/__proto__"]]},
+{"id":"route_key_constructor_repeat","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|constructor| left\nstart -->|constructor| left"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"next":["left"],"branches":{"constructor":"left"}}}},
+{"id":"route_key_constructor_conflict","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|constructor| left\nstart -->|constructor| right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/constructor"]]},
+{"id":"route_escaped_quote_equal","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|\"a\\\"b\"| left\nstart -- 'a\\\"b' --> right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/a\\\"b"]]},
+{"id":"route_escaped_quote_distinct","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|\"a\\\"b\"| left\nstart -- 'a\"b' --> right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[],"routes":{"start":{"next":["left"],"branches":{"a\\\"b":"left","a\"b":"right"}}}},
+{"id":"route_partial_middle","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nleft[unfinished\nstart -->|same| right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["WARNING","AISOP_W_SUBGRAPH_PARSE_PARTIAL","/user/content/aisop/main/line/5"],["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/6/node/start/branches/same"]]},
+{"id":"route_partial_middle_crlf","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\r\nstart --> left\r\nleft --> right\r\nstart -->|same| left\r\nleft[unfinished\r\nstart -->|same| right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["WARNING","AISOP_W_SUBGRAPH_PARSE_PARTIAL","/user/content/aisop/main/line/5"],["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/6/node/start/branches/same"]]},
+{"id":"route_partial_before","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nleft[unfinished\nstart -->|same| left\nstart -->|same| right"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["WARNING","AISOP_W_SUBGRAPH_PARSE_PARTIAL","/user/content/aisop/main/line/4"],["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/6/node/start/branches/same"]]},
+{"id":"route_partial_after","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nstart -->|same| right\nleft[unfinished"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/same"],["WARNING","AISOP_W_SUBGRAPH_PARSE_PARTIAL","/user/content/aisop/main/line/6"]]},
+{"id":"route_discard_incomplete_lf","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nstart -->|same| right --> left[unfinished"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["WARNING","AISOP_W_SUBGRAPH_PARSE_PARTIAL","/user/content/aisop/main/line/5"]],"routes":{"start":{"next":["left"],"branches":{"same":"left"}}}},
+{"id":"route_discard_incomplete_crlf","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\r\nstart --> left\r\nleft --> right\r\nstart -->|same| left\r\nstart -->|same| right --> left[unfinished"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["WARNING","AISOP_W_SUBGRAPH_PARSE_PARTIAL","/user/content/aisop/main/line/5"]],"routes":{"start":{"next":["left"],"branches":{"same":"left"}}}},
+{"id":"route_unused_warning","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nstart -->|same| right","helper":"graph TD\nhelper_node((End))"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["WARNING","AISOP_W_SUBGRAPH_UNUSED","/user/content/aisop/helper"],["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/same"]]}
+]`;
+
+function test_mermaid_route_conflicts() {
+  const fs = require("fs");
+  const os = require("os");
+
+  const cases = JSON.parse(ROUTE_CONFLICT_CASES_TEXT);
+  for (const test of cases) {
+    function assertValidation(action, firstError) {
+      if (firstError === undefined) {
+        action();
+        return;
+      }
+      const [, code, location] = firstError;
+      assert.throws(
+        action,
+        error => error.constructor === Error && error.message.startsWith(code + " at " + location + ":"),
+        test.id,
+      );
+    }
+
+    for (const standalone of [false, true]) {
+      const diagnostics = check(test.data, null, standalone).map(item => [item.severity, item.code, item.location]);
+      assert.deepStrictEqual(diagnostics, test.expected, test.id + " standalone=" + standalone);
+    }
+    const firstError = test.expected.find(issue => issue[0] === "ERROR");
+    assertValidation(() => validate(test.data), firstError);
+    if (test.file) {
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), "aisop-routes-"));
+      const filename = path.join(directory, "routes.aisop.json");
+      try {
+        fs.writeFileSync(filename, JSON.stringify(test.data), "utf8");
+        assertValidation(() => load(filename), firstError);
+      } finally {
+        fs.rmSync(filename, {force: true});
+        fs.rmdirSync(directory);
+      }
+    }
+    const nodes = parseMermaid(getTasks(test.data).main).nodes;
+    for (const [name, route] of Object.entries(test.routes || {})) {
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(nodes[name])), route, test.id + " node " + name);
+    }
+    if (test.id.startsWith("route_key_")) {
+      const key = test.id.includes("_proto_") ? "__proto__" : "constructor";
+      assert.strictEqual(Object.getPrototypeOf(nodes.start.branches), Object.prototype, test.id);
+      assert(Object.hasOwn(nodes.start.branches, key), test.id);
+      assert.strictEqual(Object.getPrototypeOf({}), Object.prototype, test.id);
+    }
+  }
+  console.log("  [PASS] Mermaid routes: " + cases.length + " shared cases");
+}
+
+const JSON_FLOW_NEXT_CASES_TEXT = String.raw`[
+{"id":"next_topology_mermaid","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> fork\nfork --> right & left\nright((End))\nleft((End))"},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[]},
+{"id":"next_topology_jsonflow","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["fork"]},"fork":{"next":["right","left"]},"right":{},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[]},
+{"id":"next_omitted_terminal","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[]},
+{"id":"next_omitted_branches","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"branches":{"ready":"left"}},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[]},
+{"id":"next_serial","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["left"]},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[]},
+{"id":"next_parallel_order","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["right","left"]},"right":{},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[]},
+{"id":"next_empty","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":[]}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next"]]},
+{"id":"next_empty_with_branches","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":[],"branches":{"ready":"left"}},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next"]]},
+{"id":"next_repeat","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["left","left"]},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next/1"]]},
+{"id":"next_first_repeat_only","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["right","left","right","left"]},"right":{},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next/2"]]},
+{"id":"next_exact_names","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["left","Left","left"]},"left":{},"Left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next/2"]]},
+{"id":"next_wrong_container","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":null},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next"]],"skip_view":true},
+{"id":"next_wrong_member","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":[null]},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next/0"]]},
+{"id":"next_unknown_targets","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["missing","missing"]},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_LOCAL_EDGE","/user/content/aisop/main/start/next/0"],["ERROR","AISOP_E_SUBGRAPH_LOCAL_EDGE","/user/content/aisop/main/start/next/1"]]},
+{"id":"next_invalid_declared_name","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["bad-name","bad-name"]},"bad-name":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_NAME","/user/content/aisop/main/bad-name"]]},
+{"id":"next_member_then_duplicate","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":[null,"left","left"]},"left":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next/0"],["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next/2"]]},
+{"id":"next_hybrid_positive","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"hybrid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["left"]},"left":{}},"helper":"graph TD\nforeign((End))"},"functions":{"start":{"step1":"RUN aisop.helper"}}}}],"expected":[]},
+{"id":"next_hybrid_cross_graph","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"hybrid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["foreign","left","foreign","left"]},"left":{}},"helper":"graph TD\nforeign((End))"},"functions":{"start":{"step1":"RUN aisop.helper"}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_LOCAL_EDGE","/user/content/aisop/main/start/next/0"],["ERROR","AISOP_E_SUBGRAPH_LOCAL_EDGE","/user/content/aisop/main/start/next/2"],["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next/3"]],"resolver":true},
+{"id":"next_hybrid_partial","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"hybrid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["foreign","left","foreign","left"]},"left":{}},"helper":"graph TD\nforeign((End))\nforeign[unfinished"},"functions":{"start":{"step1":"RUN aisop.helper"}}}}],"expected":[["WARNING","AISOP_W_SUBGRAPH_PARSE_PARTIAL","/user/content/aisop/helper/line/3"],["ERROR","AISOP_E_SUBGRAPH_LOCAL_EDGE","/user/content/aisop/main/start/next/0"],["ERROR","AISOP_E_SUBGRAPH_LOCAL_EDGE","/user/content/aisop/main/start/next/2"],["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next/3"]]},
+{"id":"next_mismatch_mermaid_declared","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":[]}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_FORMAT","/user/content/aisop/main"],["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next"]]},
+{"id":"next_mismatch_jsonflow_declared","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft((End))"},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_FORMAT","/user/content/aisop/main"]]},
+{"id":"next_mermaid_normal_dedup","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> right & left\nstart --> right\nstart --> left\nright((End))\nleft((End))"},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[]},
+{"id":"next_mermaid_conflict_partial","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nstart -->|same| right\nleft[unfinished"},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/same"],["WARNING","AISOP_W_SUBGRAPH_PARSE_PARTIAL","/user/content/aisop/main/line/6"]]},
+{"id":"next_multiple_errors_order","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"next_contract","name":"Next contract","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"next":["right","a","b","c","d","e","f","g","h","missing","right"]},"right":{},"a":{},"b":{},"c":{},"d":{},"e":{},"f":{},"g":{},"h":{}}},"functions":{"start":{"step1":"Read the input."}}}}],"expected":[["ERROR","AISOP_E_SUBGRAPH_SHAPE","/user/content/aisop/main/start/next/10"],["ERROR","AISOP_E_SUBGRAPH_LOCAL_EDGE","/user/content/aisop/main/start/next/9"]]}
+]`;
+
+
+function test_json_flow_next() {
+  const fs = require("fs");
+  const os = require("os");
+  const cases = JSON.parse(JSON_FLOW_NEXT_CASES_TEXT);
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "aisop-next-"));
+  const filename = path.join(directory, "next.aisop.json");
+  const diagnostics = issues => issues.map(item => [item.severity, item.code, item.location]);
+
+  try {
+    for (const test of cases) {
+      const raw = JSON.stringify(test.data);
+      fs.writeFileSync(filename, raw, "utf8");
+
+      for (const standalone of [false, true]) {
+        const data = JSON.parse(raw);
+        assert.deepStrictEqual(diagnostics(check(data, null, standalone)), test.expected, test.id);
+        assert.deepStrictEqual(data, test.data, test.id);
+      }
+
+      if (test.resolver) {
+        const resolverCalls = [];
+        const data = JSON.parse(raw);
+        const issues = check(data, target => { resolverCalls.push(target); return true; });
+        assert.deepStrictEqual(diagnostics(issues), test.expected, test.id);
+        assert.deepStrictEqual(resolverCalls, [], test.id);
+        assert.deepStrictEqual(data, test.data, test.id);
+      }
+
+      const data = JSON.parse(raw);
+      const first = test.expected.find(issue => issue[0] === "ERROR");
+      for (const action of [() => validate(data), () => load(filename)]) {
+        if (first) {
+          assert.throws(
+            action,
+            error => error.constructor === Error && error.message.startsWith(first[1] + " at " + first[2] + ":"),
+            test.id,
+          );
+        } else {
+          assert.doesNotThrow(action, test.id);
+        }
+      }
+      assert.deepStrictEqual(data, test.data, test.id);
+      assert.strictEqual(fs.readFileSync(filename, "utf8"), raw, test.id);
+    }
+  } finally {
+    fs.rmSync(filename, {force: true});
+    fs.rmdirSync(directory);
+  }
+  console.log("  [PASS] JSON Flow next: " + cases.length + " shared cases");
+}
+
+
+function test_json_flow_next_host_arrays() {
+  const test = JSON.parse(JSON_FLOW_NEXT_CASES_TEXT).find(entry => entry.id === "next_serial");
+  const location = "/user/content/aisop/main/start/next";
+  const inputs = [
+    [["left"], null],
+    [[], ""],
+    [["left", "left"], "/1"],
+    [new Array(2), null],
+    [[, "left", , "left"], "/3"],
+  ];
+  for (const [host, suffix] of inputs) {
+    Object.defineProperty(host, "entries", {value: null});
+    const descriptors = Object.getOwnPropertyDescriptors(host);
+    const data = JSON.parse(JSON.stringify(test.data));
+    const node = data[1].content.aisop.main.start;
+    node.next = host;
+    const expected = suffix === null ? [] : [["ERROR", "AISOP_E_SUBGRAPH_SHAPE", location + suffix]];
+    for (const standalone of [false, true]) {
+      const diagnostics = check(data, null, standalone).map(item => [item.severity, item.code, item.location]);
+      assert.deepStrictEqual(diagnostics, expected);
+    }
+    if (suffix === null) {
+      assert.strictEqual(validate(data), undefined);
+    } else {
+      assert.throws(
+        () => validate(data),
+        error => error.constructor === Error && error.message.startsWith("AISOP_E_SUBGRAPH_SHAPE at " + location + suffix + ":"),
+      );
+    }
+    assert.strictEqual(node.next, host);
+    assert.deepStrictEqual(Object.getOwnPropertyDescriptors(host), descriptors);
+  }
+  console.log("  [PASS] JSON Flow next: 5 host array cases");
+}
+
+
 function test_subgraph_call_api() {
   assert.deepStrictEqual(parseCall(" RUN aisop.extract -> result "), {target: "extract", store: "result"});
   assert.deepStrictEqual(parseCall("RUN aisop.extract"), {target: "extract", store: null});
@@ -1112,7 +1607,32 @@ function test_subgraph_mermaid_subset() {
       assert.deepStrictEqual(parsed.nodes.a.next, ["b"], test.id);
     }
   }
-  console.log("  [PASS] subgraphs: five arrows, groups, quotes and standalone nodes");
+  const data = JSON.parse(JSON.stringify(SUBGRAPH_CASES.find(item => item.id === "rev_plan_1").data));
+  const graphs = data[1].content.aisop;
+  for (const endpoint of ['a[x][y]', 'a["x"] extra[y]', 'a{x}{y}', 'a((First))((Second))']) {
+    graphs.main = "graph TD\na --> b((End))\n" + endpoint;
+    assert.deepStrictEqual(parseMermaid(graphs.main).node_labels, {b: "End"}, endpoint);
+    const issues = check(data, null, true);
+    assert.deepStrictEqual(issues.map(item => [item.code, item.location]), [
+      ["AISOP_W_SUBGRAPH_PARSE_PARTIAL", "/user/content/aisop/main/line/3"]
+    ], endpoint);
+  }
+
+  graphs.main = "graph TD\na[list [1] ok] --> b((f(x)))";
+  assert.deepStrictEqual(parseMermaid(graphs.main).node_labels, {a: "list [1] ok", b: "f(x)"});
+  assert.deepStrictEqual(check(data, null, true), []);
+
+  graphs.main = "graph TD\na --> b((End))\na[RUN aisop.helper]\na[aisop.helper extra]\na[Last]";
+  assert.deepStrictEqual(parseMermaid(graphs.main).node_labels, {a: "Last", b: "End"});
+  const issues = check(data, null, true);
+  assert.deepStrictEqual(issues.map(item => [item.code, item.location]), [
+    ["AISOP_E_SUBGRAPH_CALL_SYNTAX", "/user/content/aisop/main/line/3/node/a"],
+    ["AISOP_E_SUBGRAPH_CALL_SYNTAX", "/user/content/aisop/main/line/4/node/a"]
+  ]);
+  graphs.main = "graph TD\na --> b((End))\na[First]\na[Last]";
+  assert.deepStrictEqual(parseMermaid(graphs.main).node_labels, {a: "Last", b: "End"});
+  assert.deepStrictEqual(check(data, null, true), []);
+  console.log("  [PASS] subgraphs: arrows, groups, shapes and every label occurrence");
 }
 
 function test_subgraph_safe_keys() {
@@ -1493,8 +2013,251 @@ function test_stage2_api_boundaries() {
   console.log("  [PASS] stage two: actual-value, Unicode-location, native-IO and fresh-tree boundaries");
 }
 
+function test_stage3_static_contract() {
+  function program(fn) {
+    return [
+      {role: "system", content: {
+        protocol: "AISOP V1.0.0", axiom_0: "Human_Sovereignty_and_Wellbeing",
+        id: "binding_proof", name: "Binding proof", version: "1.0.0",
+        flow_format: "jsonflow", params: {declared: "string"},
+      }},
+      {role: "user", content: {
+        instruction: "RUN aisop.main", aisop: {main: {start: {}}},
+        functions: {start: fn},
+      }},
+    ];
+  }
+
+  const prefix = "/user/content/functions/start";
+  const outputWarning = {
+    severity: "WARNING", code: "AISOP_W_SUBGRAPH_OUTPUT_MAPPING",
+    location: prefix + "/output_mapping",
+    message: "Configuration-only inline node has no explicit output to map",
+  };
+  const filterWarning = {
+    severity: "WARNING", code: "AISOP_W_SUBGRAPH_CONTEXT_FILTER",
+    location: prefix + "/context_filter/include/1",
+    message: "Filtered name has no declared input at the fresh main entry",
+  };
+  const positive = program({
+    output_mapping: "result",
+    context_filter: {include: ["declared", "misspelling", "system_prompt", "state"]},
+  });
+  assert.deepStrictEqual(check(positive), [filterWarning, outputWarning]);
+  validate(positive);
+  assert.deepStrictEqual(check(program({context_filter: {exclude: ["misspelling"]}})), [{
+    ...filterWarning, location: prefix + "/context_filter/exclude/0",
+  }]);
+
+  for (const fn of [
+    {context_filter: {include: ["declared"]}},
+    {output_mapping: "result", step1: "Produce a business result"},
+    {output_mapping: "result", execute_mode: "agent"},
+    {output_mapping: "result", context_filter: {include: ["dynamic.path"]}},
+    {output_mapping: "result", context_filter: {include: ["a"], exclude: ["b"]}},
+  ]) assert.deepStrictEqual(check(program(fn)), [], JSON.stringify(fn));
+
+
+  const mapped = program({output_mapping: "result", map: {items_path: "state.items", iterator: "item"}});
+  mapped[1].content.functions.item = {step1: "Process the current item"};
+  assert.deepStrictEqual(check(mapped), []);
+  assert.doesNotThrow(() => validate(mapped));
+
+  const opaque = program({output_mapping: "result", context_filter: {include: ["field"]}});
+  opaque[1].content.user_input = "Supply field through an explicitly agreed input format";
+  assert.deepStrictEqual(check(opaque), []);
+
+  const priorContext = program({context_filter: {include: ["field"]}});
+  priorContext[1].content.aisop.main = {start: {next: ["later"]}, later: {next: ["start"]}};
+  priorContext[1].content.functions.later = {step1: "sys.state.set('field', 'value')"};
+  assert.deepStrictEqual(check(priorContext), []);
+
+  const delegate = program({output_mapping: "result"});
+  delegate[1].content.aisop = {main: {start: {delegate_to: "part"}}, part: {sub_end: {}}};
+  assert.deepStrictEqual(check(delegate), []);
+
+  const invalid = program({output_mapping: "result", step2: 42});
+  assert.deepStrictEqual(check(invalid).map(item => item.code), ["AISOP_E_SUBGRAPH_STEP_VALUE"]);
+
+  const hostParams = program({context_filter: {include: ["field"]}});
+  hostParams[0].content.params = new Date();
+  assert.deepStrictEqual(check(hostParams), []);
+
+  const hostAccessor = program({});
+  let reads = 0;
+  Object.defineProperty(hostAccessor[1].content.functions.start, "output_mapping", {
+    enumerable: true, get() { reads++; return "result"; },
+  });
+  assert.deepStrictEqual(check(hostAccessor), []);
+  assert.strictEqual(reads, 1);
+
+  assert.deepStrictEqual(SYS_ERROR_TYPES, new Set([
+    "confirm_rejected", "confirm_timeout", "assertion_error", "command_error",
+    "command_timeout", "io_error", "input_unavailable",
+  ]));
+  console.log("  [PASS] stage three: provable binding warnings and sys-only error set");
+}
+
+function test_diagnostic_order() {
+  const fs = require("fs");
+  const os = require("os");
+  const {createHash} = require("crypto");
+
+  function errorDiagnostic(code, location, message) {
+    return {severity: "ERROR", code, location, message};
+  }
+
+  function assertFirstError(action, expected) {
+    const message = expected.code + " at " + expected.location + ": " + expected.message;
+    assert.throws(action, error => error.constructor === Error && error.message === message);
+  }
+
+  const shapeCode = "AISOP_E_SUBGRAPH_SHAPE";
+  const required = "Required string field";
+  const graphError = errorDiagnostic(shapeCode, "/user/content/aisop", "Expected graph object containing main");
+  const s1Bytes = Buffer.from([
+    '[',
+    '  {"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"diagnostic_order","name":"Diagnostic order","version":"1.0.0","flow_format":"jsonflow"}},',
+    '  {"role":"user","content":{"functions":{}}}',
+    ']',
+    '',
+  ].join("\n"), "utf8");
+  assert.strictEqual(createHash("sha256").update(s1Bytes).digest("hex"),
+    "75df917bd96d1ec2f01aa9ff8c9e6f7079ea3cf3686796e31d9fd07313fc4c01");
+  const s1 = JSON.parse(s1Bytes.toString("utf8"));
+  const s1Expected = [graphError, errorDiagnostic(shapeCode, "/user/content/instruction", required)];
+  assert.deepStrictEqual(check(s1), s1Expected);
+  assertFirstError(() => validate(s1), s1Expected[0]);
+
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "aisop-diagnostic-order-"));
+  const filename = path.join(directory, "s1.aisop.json");
+  try {
+    fs.writeFileSync(filename, s1Bytes);
+    assertFirstError(() => load(filename), s1Expected[0]);
+  } finally {
+    fs.rmSync(filename, {force: true});
+    fs.rmdirSync(directory);
+  }
+
+  const metadata = s1[0].content;
+  const s2Metadata = {...metadata};
+  delete s2Metadata.axiom_0;
+  delete s2Metadata.flow_format;
+  const s2 = [
+    {role: "system", content: s2Metadata},
+    {role: "user", content: {instruction: "RUN aisop.main", aisop: {main: {entry: {delegate_to: "outside"}}}}},
+  ];
+  const s2Expected = [
+    errorDiagnostic(shapeCode, "/system/content/axiom_0", required),
+    errorDiagnostic(shapeCode, "/system/content/axiom_0", "Invalid foundation value"),
+    errorDiagnostic("AISOP_E_SUBGRAPH_FORMAT", "/system/content/flow_format", "Required graph format"),
+    errorDiagnostic(shapeCode, "/system/content/flow_format", required),
+    errorDiagnostic(shapeCode, "/user/content/functions", "Expected function object"),
+  ];
+  let queries = 0;
+  assert.deepStrictEqual(check(s2, () => { queries++; return false; }), s2Expected);
+  assert.strictEqual(queries, 0);
+  assertFirstError(() => validate(s2), s2Expected[0]);
+
+  const s3 = [
+    {role: "system", content: {...metadata, params: {"\u{10000}": "string", "\uE000": "string"}}},
+    {role: "user", content: {instruction: "RUN aisop.main", aisop: {}, functions: {}}},
+  ];
+  const paramCode = "AISOP_E_SUBGRAPH_PARAMS";
+  const paramMessage = "Invalid parameter name or type";
+  const s3Expected = [
+    errorDiagnostic(paramCode, "/system/content/params/\uE000", paramMessage),
+    errorDiagnostic(paramCode, "/system/content/params/\u{10000}", paramMessage),
+    graphError,
+  ];
+  assert.deepStrictEqual(check(s3), s3Expected);
+  assertFirstError(() => validate(s3), s3Expected[0]);
+  console.log("  [PASS] diagnostic order: S1/S2/S3 and S1 load");
+}
+
+function test_entry_and_map_iterator_contract() {
+  function program(instruction = "RUN aisop.main") {
+    const data = JSON.parse(JSON.stringify(SUBGRAPH_CASES[0].data));
+    data[1].content.instruction = instruction;
+    return data;
+  }
+
+  function mapProgram(config) {
+    const data = program();
+    data[1].content.functions.start = {map: config};
+    return data;
+  }
+
+  function assertInvalid(data, location, message) {
+    const code = "AISOP_E_SUBGRAPH_SHAPE";
+    assert.deepStrictEqual(check(data), [{severity: "ERROR", code, location, message}]);
+    assert.throws(() => validate(data), error => error.message === code + " at " + location + ": " + message);
+  }
+
+  const entryLocation = "/user/content/instruction";
+  const entryMessage = "Expected RUN aisop.main as the top-level instruction";
+  const exteriorWhitespace = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000";
+  for (const instruction of ["RUN aisop.main", exteriorWhitespace + "RUN aisop.main" + exteriorWhitespace]) {
+    const data = program(instruction);
+    assert.deepStrictEqual(check(data), []);
+    assert.doesNotThrow(() => validate(data));
+  }
+  for (const char of "\u001c\u001d\u001e\u001f\u0085\ufeff") {
+    for (const instruction of [char + "RUN aisop.main", "RUN aisop.main" + char]) {
+      assertInvalid(program(instruction), entryLocation, entryMessage);
+    }
+  }
+  for (const instruction of ["", "Do the work", "run aisop.main", "RUN aisop.Main", "RUN aisop.helper",
+    "RUN\taisop.main", "RUN\naisop.main", "RUN  aisop.main", "RUN\u00a0aisop.main", "RUN aisop.main -> result"]) {
+    assertInvalid(program(instruction), entryLocation, entryMessage);
+  }
+  for (const instruction of [null, 7, [], {}]) {
+    assertInvalid(program(instruction), entryLocation, "Required string field");
+  }
+  const missingEntry = program();
+  delete missingEntry[1].content.instruction;
+  assertInvalid(missingEntry, entryLocation, "Required string field");
+
+  const mapLocation = "/user/content/functions/start/map";
+  const iteratorLocation = mapLocation + "/iterator";
+  for (const config of [null, [], "item"]) {
+    assertInvalid(mapProgram(config), mapLocation, "Expected configuration object");
+  }
+  assertInvalid(mapProgram({}), iteratorLocation, "Expected iterator function name");
+  for (const iterator of [null, 7, ["item"], {name: "item"}, "", " item", "item ", "item-name", "3item"]) {
+    assertInvalid(mapProgram({iterator}), iteratorLocation, "Expected iterator function name");
+  }
+  for (const iterator of ["missing", "constructor", "toString", "__proto__"]) {
+    assertInvalid(mapProgram({iterator}), iteratorLocation, "Iterator function is not declared");
+  }
+  for (const iterator of ["item", "constructor", "toString", "__proto__"]) {
+    const data = mapProgram({iterator, items_path: 42});
+    Object.defineProperty(data[1].content.functions, iterator, {enumerable: true, value: {}});
+    assert.deepStrictEqual(check(data), []);
+    assert.doesNotThrow(() => validate(data));
+  }
+
+  const badLocalStep = mapProgram({iterator: "missing"});
+  badLocalStep[1].content.functions.start.step1 = "RUN aisop.main";
+  assert.deepStrictEqual(check(badLocalStep).map(issue => [issue.severity, issue.code, issue.location]), [
+    ["ERROR", "AISOP_E_SUBGRAPH_CALL_MAIN", "/user/content/aisop/main/start/functions/step1"],
+    ["ERROR", "AISOP_E_SUBGRAPH_SHAPE", iteratorLocation],
+  ]);
+
+  const indirect = SUBGRAPH_CASES.find(item => item.id === "semantic_map_indirect").data;
+  assert.deepStrictEqual(check(indirect, null, true), [{
+    severity: "WARNING", code: "AISOP_W_SUBGRAPH_PARSE_PARTIAL",
+    location: "/user/content/aisop/main/start", message: "Indirect map calls are not expanded",
+  }]);
+  assert.doesNotThrow(() => validate(indirect));
+  console.log("  [PASS] subgraphs: top-level instruction and declared map iterator");
+}
+
 console.log("\nSubgraph contract tests:\n");
 test_subgraph_contract_cases();
+test_mermaid_route_conflicts();
+test_json_flow_next();
+test_json_flow_next_host_arrays();
 test_subgraph_call_api();
 test_subgraph_mermaid_subset();
 test_subgraph_safe_keys();
@@ -1507,4 +2270,7 @@ test_stage1_static_contract();
 test_stage2_expression_contract();
 test_stage2_raw_json_contract();
 test_stage2_api_boundaries();
+test_stage3_static_contract();
+test_entry_and_map_iterator_contract();
+test_diagnostic_order();
 console.log("\nAll subgraph tests passed!");

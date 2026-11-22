@@ -1,7 +1,7 @@
 {
   "name": "aisop-protocol",
   "version": "1.0.0",
-  "description": "AISOP V1.0.0 reference runtime — zero-dependency parser and validator for .aisop.json files",
+  "description": "AISOP V1.0.0 zero-dependency reference parser and static checker for .aisop.json files",
   "main": "flow_runtime.js",
   "scripts": {
     "test": "node test_all.js"

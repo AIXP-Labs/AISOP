@@ -6,6 +6,7 @@ repo_name: AISOP
 
 theme:
   name: material
+  font: false
   palette:
     - scheme: default
       primary: indigo
@@ -34,7 +35,9 @@ nav:
   - Topics:
     - What is AISOP?: topics/what-is-aisop.md
     - Mermaid vs JSON Flow: topics/comparison-mermaid-vs-jsonflow.md
+    - Mermaid 与 JSON Flow 对比: topics/comparison-mermaid-vs-jsonflow_CN.md
     - Performance Comparison: topics/performance-mermaid-vs-jsonflow.md
+    - 性能对比: topics/performance-mermaid-vs-jsonflow_CN.md
   - Governance:
     - ADR-001 Mermaid as Primary Format: adrs/adr-001-mermaid-as-primary-format.md
     - ADR-002 sys.io.confirm Immutability: adrs/adr-002-sys-io-confirm-immutability.md

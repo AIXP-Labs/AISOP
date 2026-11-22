@@ -42,9 +42,9 @@ The graph above is a topology fragment, not a complete program. It needs both me
 ## What AISOP Is
 
 - A **format protocol** — defines syntax and execution semantics for `.aisop.json`
-- A **dual-representation standard** — Mermaid (human-friendly) and JSON Flow (machine-direct), with bidirectional equivalence
+- A **dual-representation standard** — Mermaid (human-friendly) and JSON Flow (machine-direct), with shared control-flow semantics
 - A **`sys.*` family** — 24 protocol-reserved system calls across 8 namespaces (I/O, run, assert, llm, code, state, event, security)
-- An **execution contract** — `sys.io.confirm` is forced-blocking at all trust levels, encoding Axiom 0 mechanically
+- An **execution contract** — an active `sys.io.confirm` wait blocks normal continuation at every trust level. The protected operation needs explicit human approval. Waiting failures follow specification §6.2.
 
 ---
 
@@ -114,7 +114,7 @@ AISOP is **complementary** to most of these — for example, an AISOP program ca
 2. Walk nodes from `Start` through to `EndOk`
 3. For each node, classify each step as `sys.*` call, `RUN aisop.*` sub-task, or natural language
 4. Dispatch `sys.*` to the runtime's primitive handler
-5. Return when end-node reached
+5. Finish the task after executing the terminal node's steps.
 
 The [Python](https://github.com/AIXP-Labs/AISOP/tree/main/reference/python) and [JavaScript](https://github.com/AIXP-Labs/AISOP/tree/main/reference/javascript) references load, check, analyze and build prompts; they do not walk or execute the business flow described above. See specification §4.4 and example_subgraphs.aisop.json for composition; real return, error propagation and human gates require a conformant implementation.
 

@@ -35,8 +35,8 @@ graph TD
 {
   "greet":    { "next": ["classify"] },
   "classify": { "next": ["reply"] },
-  "reply":    { "next": ["end"] },
-  "end":      {}
+  "reply":    { "next": ["end_node"] },
+  "end_node": {}
 }
 ```
 
@@ -118,7 +118,7 @@ graph TD
 }
 ```
 
-JSON Flow 的 `wait_for` 可以明确列出前驱节点。Mermaid 的汇聚是拓扑，本身不是 join 配置；运行时合并与等待行为由函数中适用的 `join` 配置提供。两种形式遵循相同的 AISOP 执行规则。
+启用 join 时，汇聚节点须有多条正常入边，且其函数须有 `join` 配置。JSON Flow 可用 `wait_for` 列出前驱节点。Mermaid 用连线展示汇聚。两种形式遵循相同的执行规则。
 
 ---
 
@@ -179,7 +179,7 @@ graph TD
 
 两者都支持子任务复用。Mermaid 通过节点标签 `aisop.<sub>` 表达委派。JSON Flow 使用 `delegate_to` 字段。
 
-两种格式都支持整步 `RUN aisop.<name>`，可追加 ` -> <variable>`；名字使用功能标识符。无同目标显式步骤时先准备再按标签或裸delegate_to调用；有同目标显式步骤时按实际到达的步骤逐次调用，标签不再追加。返回后才判断分支；局部路由留在本图，错误按§6.12回传。静态检查不证明真实执行、确认或返回。
+两种格式都支持整步 `RUN aisop.<name>`，可追加 ` -> <variable>`；名字使用功能标识符。无同目标显式步骤时先准备再按标签或裸delegate_to调用；有同目标显式步骤时按实际到达的步骤逐次调用，节点级声明不再追加调用。返回后才判断分支；局部路由留在本图，错误按§6.12回传。静态检查不证明真实执行、确认或返回。
 
 ---
 
@@ -191,7 +191,7 @@ graph TD
     route{Route?} -->|a| handle_a[Handle A]
     route -->|b| handle_b[Handle B]
     route -->|c| handle_c[Handle C]
-    handle_a --> merge[Merge]
+    handle_a --> merge((Merge))
     handle_b --> merge
     handle_c --> merge
 ```
@@ -203,7 +203,7 @@ graph TD
   "handle_a": { "next": ["merge"] },
   "handle_b": { "next": ["merge"] },
   "handle_c": { "next": ["merge"] },
-  "merge":    { "next": ["end"] }
+  "merge":    {}
 }
 ```
 
@@ -223,11 +223,11 @@ graph TD
 ```json
 {
   "risky_step": {
-    "next": ["continue"],
+    "next": ["continue_step"],
     "error": "error_handler"
   },
   "error_handler": {
-    "next": ["end"]
+    "next": ["end_node"]
   }
 }
 ```
@@ -245,11 +245,11 @@ graph TD
 | LLM 理解度 | 取决于模型与任务，本页未做基准测试 | 取决于模型与任务，本页未做基准测试 |
 | 机器可读 | 需要 Mermaid 解析器 | 原生 JSON |
 | 错误处理 | `-.->` 虚线边 + `on_error` | `error` 字段 + `on_error` |
-| 并行汇合 | 视觉汇聚 + 函数中的 `join` | 明确的 `wait_for` + 函数中的 `join` |
-| 子任务 | `aisop.<sub>` 节点标签 + `RUN aisop.sub` | `delegate_to` 字段 + `RUN aisop.sub` |
+| 并行汇合 | 多条正常入边和函数中的 `join` 配置 | 多条正常入边和函数中的 `join` 配置。可用 `wait_for` 列出前驱节点。 |
+| 子任务 | 整个节点标签 `aisop.<name>` 或整步 `RUN aisop.<name>` | `delegate_to` 指定裸图名，或使用整步 `RUN aisop.<name>` |
 | 可视化 | 支持表示范围内的 Mermaid 渲染 | 需要渲染器或转换器，本库不提供完整往返转换工具 |
 
-**设计原则**：两种格式共享相同的函数定义（§5）和元数据格式（§2）。唯一区别是流程图（§4）的表达方式 — Mermaid 字符串 vs JSON flow 对象。两种格式可以在同一程序中共存。
+**设计原则**：两种格式共享相同的函数定义（§5）和元数据格式（§2）。唯一区别是流程图（§4）的表达方式 — Mermaid 字符串 vs JSON flow 对象。同一程序混用两种表示时，声明 `flow_format: "hybrid"`。
 
 ---
 

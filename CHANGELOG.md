@@ -1,5 +1,51 @@
 # Changelog
 
+Version and revision identify different things. The entries below describe dated protocol revisions under V1.0.0. For an authorized publication, identify its immutable source revision and artifact digests in the release record, and link the relevant [compatibility and migration notes](reference/compatibility.md). Those notes distinguish verified static behavior from earlier-host execution that remains unverified.
+
+## V1.0.0 — 2026-11-21 Revision
+
+The Python and JavaScript static reference checkers now enforce these existing declaration rules.
+
+- Check the top-level instruction against `RUN aisop.main`, retaining the existing compatibility for surrounding W whitespace.
+- Report a non-object `map` at the `map` field and an absent, invalid, or undeclared iterator within a map object at the `iterator` field.
+- Report different targets assigned to the same Mermaid conditional or error outlet at the first conflict for that outlet.
+- Reject explicit empty `next` arrays and repeated valid local targets in JSON Flow. Omission remains valid and has no default.
+
+See the [static validation migration notes](reference/compatibility.md#static-validation-migration) for diagnostic locations and migrations.
+
+## V1.0.0 — 2026-11-20 Revision
+
+### Stage two, batch three
+
+- Check `map.max_items` before dispatching an iteration. Bind `current_item` within the iterator and define ordered aggregate cells with `value`, `error`, `skipped` and `no_value` statuses.
+- Define join timing, the no-result case, terminal branch handling and the distinction between a real merge-key conflict and repeated host-generated timeout placeholders.
+- Validate explicitly mapped node output within the node attempt. Add the node errors `output_mapping_error` and `join_merge_conflict`, and clarify filter diagnostics and explicit subgraph input.
+- Define confirmation-wait termination reasons, `input_unavailable` for input and selection, and the standard `io_error` reasons. The reference libraries now expose seven system-call errors in `SYS_ERROR_TYPES`.
+- Record static and host compatibility separately. Earlier-host execution compatibility is unverified.
+  See the [batch-three compatibility checklist](reference/compatibility.md#stage-two-batch-three-compatibility) for static interface changes and host behaviors awaiting verification.
+
+### Stage two, batch two
+
+- Recognize directionless Mermaid headers in the first effective graph statement, with an optional terminal semicolon. Preserve the existing node grammar elsewhere.
+  See [Mermaid header compatibility and migration](reference/compatibility.md#mermaid-header-compatibility) for the old entry change, single-line diagnostics and verified migration forms.
+- Migrate the static unregistered system-call diagnostic to `AISOP_E_SYS_CALL_UNKNOWN`. Recognize definite names using the shared Unicode 15.0.0 table. When both causes apply, report the unquoted RUN syntax error before the unknown name. Keep the syntax code for invalid storage separators in registered calls.
+- Use the shared string literal rules for quoted system-call arguments, including both quote types and distinct JSON and literal escape layers.
+- Specify the approved flow, error, file, input and confirmation contracts.
+- Add the explicit `gather_info_result` output mapping to the §9 examples in both languages for the node-output contract in §5.2.7. The consumer key in `analyze` stays the same.
+
+#### Executor behavior defined in this revision
+
+- File writes publish a complete version. On failure the target remains unchanged by that write, including when another writer has committed a complete version. Missing parent directories are created in the authorized scope. Directories legally created by a failed write may remain.
+- Business text reads and writes use the UTF-8 and BOM rules in §6.3. Non-string JSON values use the specified JCS byte representation and numeric bounds.
+- Hosts implementing this revision follow these behaviors. The static references do not execute these operations. Execution compatibility with earlier hosts is unverified. See the [revision compatibility checklist](reference/compatibility.md).
+
+### Stage two, batch one
+
+- Use AISOP's fixed whole-step whitespace for step classification and system-call parsing in the two reference implementations. Preserve the ASCII rule for storage separator gaps.
+- Diagnose clearly written, unregistered system call names during static checking using the existing CALL_SYNTAX diagnostic.
+- Check each Mermaid label occurrence for call syntax. Treat an endpoint with additional shapes or nodes as a partially parsed line.
+- Clarify the compatible Mermaid subset in both specification languages. The 24 system calls and protocol version remain unchanged.
+
 ## V1.0.0 — 2026-11-16 revision
 
 ### Changes

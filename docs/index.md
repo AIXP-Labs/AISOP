@@ -8,15 +8,15 @@ AISOP is an open protocol for defining structured AI programs using Mermaid or J
 
 ## What is AISOP?
 
-AISOP is the **format layer** of the AIXP protocol family. Every AISOP file (`.aisop.json`) consists of:
+AISOP is the **format layer** of the AIXP protocol family. An `.aisop.json` file is a JSON array with exactly two messages. The `system` message declares program metadata, including the required `flow_format`. The `user` message defines the instruction, graphs and node functions, and may include `user_input`.
 
-- **Mermaid graph** *or* **JSON Flow graph** — equivalent, machine-readable control flow
-- **Function definitions** — step-based operations with `sys.*` calls, sub-tasks, or natural language
-- **Sub-graph references** — peer graphs with whole `aisop.<name>` labels, bare delegate_to or whole RUN steps; preparation, local results and error propagation follow specification §4.4
-- **Deterministic expression engine** — `sys.assert` and conditional evaluation
-- **24 protocol-reserved system calls** across 8 namespaces (I/O, run, assert, llm, code, state, event, security)
+- **Flow graphs** — Mermaid strings or JSON Flow objects. Declare `flow_format: "hybrid"` to mix both in a program.
+- **Node functions** — declare steps in natural language or as whole calls, with behavior configured as needed.
+- **Optional subgraphs** — call peer graphs via a whole `aisop.<name>` label, a bare graph name in `delegate_to`, or a whole `RUN aisop.<name>` step. See specification §4.4 for preparation, results and errors.
+- **Optional expressions** — use the defined grammar for assertions and conditions.
+- **Available system calls** — 24 reserved operations across 8 namespaces (I/O, run, assert, llm, code, state, event, security). A program uses only the calls it needs.
 
-The protocol is anchored by **Axiom 0: Human Sovereignty and Wellbeing** — an immutable principle that no version of AISOP may weaken or remove. The execution-layer guarantee of Axiom 0 in AISOP is the **`sys.io.confirm` immutability** — it is forced-blocking at all trust levels and cannot be bypassed.
+The protocol is anchored by **Axiom 0: Human Sovereignty and Wellbeing** — an immutable principle that no version of AISOP may weaken or remove. The execution-layer guarantee of Axiom 0 in AISOP is the immutability of `sys.io.confirm`. While a confirmation wait is active, execution blocks at every trust level. The wait can also end with a failure defined in specification §6.2. The protected operation still requires explicit human approval.
 
 ---
 
@@ -27,8 +27,8 @@ The protocol is anchored by **Axiom 0: Human Sovereignty and Wellbeing** — an 
 | Resource | Description |
 |----------|-------------|
 | [What is AISOP?](topics/what-is-aisop.md) | Understanding the protocol and why it exists |
-| [Mermaid vs JSON Flow](topics/comparison-mermaid-vs-jsonflow.md) | Two equivalent representations |
-| [Performance Comparison](topics/performance-mermaid-vs-jsonflow.md) | Runtime cost analysis |
+| [Mermaid vs JSON Flow](topics/comparison-mermaid-vs-jsonflow.md) · [中文](topics/comparison-mermaid-vs-jsonflow_CN.md) | Two equivalent representations |
+| [Performance Comparison](topics/performance-mermaid-vs-jsonflow.md) · [中文](topics/performance-mermaid-vs-jsonflow_CN.md) | Representation trade-offs and what to measure |
 
 ### Architecture Decision Records
 
@@ -61,6 +61,13 @@ AISOP is one layer of a multi-protocol family. See [`GOVERNANCE.md`](https://git
 This is a non-exclusive ecosystem view, not a dependency chain. AISOP defines its own format and execution semantics; consuming protocols and implementations align with it. AISOP neither requires the projects above nor selects a sole executor.
 
 ---
+
+## Version and Compatibility
+
+Use the dated Revision and source fingerprint when comparing AISOP V1.0.0 snapshots. The repository links on this page track the `main` branch. For an artifact, use the revision or fingerprint supplied with it.
+
+- [Change history](https://github.com/AIXP-Labs/AISOP/blob/main/CHANGELOG.md) records dated revisions.
+- [Compatibility and migration](https://github.com/AIXP-Labs/AISOP/blob/main/reference/compatibility.md) distinguishes static verification from host behavior that remains unverified.
 
 ## Specification
 

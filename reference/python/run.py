@@ -8,13 +8,14 @@ Usage:
     python run.py --test                       # run test suite
 
 Prerequisites:
-    pip install -r requirements.txt  (none — zero dependencies)
+    Running this script from a source checkout requires no third-party packages.
 """
 
 import io
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
 sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8")
@@ -63,7 +64,8 @@ if __name__ == "__main__":
     args = sys.argv[1:]
 
     if "--test" in args:
-        subprocess.run([sys.executable, "test_all.py"])
+        suite = Path(__file__).resolve().with_name("test_all.py")
+        raise SystemExit(subprocess.run([sys.executable, str(suite)]).returncode)
     elif "--prompt" in args:
         idx = args.index("--prompt")
         flow_path = args[0] if idx > 0 else "example.aisop.json"

@@ -35,8 +35,8 @@ graph TD
 {
   "greet":    { "next": ["classify"] },
   "classify": { "next": ["reply"] },
-  "reply":    { "next": ["end"] },
-  "end":      {}
+  "reply":    { "next": ["end_node"] },
+  "end_node": {}
 }
 ```
 
@@ -118,7 +118,7 @@ graph TD
 }
 ```
 
-JSON Flow's `wait_for` can explicitly name predecessor nodes. In Mermaid, convergence is topology, not a join configuration by itself; the runtime merge/wait behavior comes from the applicable `join` configuration in functions. Both forms follow the same AISOP execution rules.
+An active join requires multiple normal incoming edges to the receiving node and a `join` configuration in its function. JSON Flow can use `wait_for` to list the predecessors. Mermaid shows convergence through edges. Both formats follow the same execution rules.
 
 ---
 
@@ -179,7 +179,7 @@ Sub-task (`validation`):
 
 Both support sub-task reuse. Mermaid expresses delegation via node label `aisop.<sub>`. JSON Flow uses the `delegate_to` field.
 
-Both formats support whole `RUN aisop.<name>` steps, optionally with ` -> <variable>`, using functional identifiers. Without a same-target explicit step, prepare then call via label or bare delegate_to; otherwise each actually reached explicit step calls once and the label adds no call. Evaluate branches after return; keep routes local and propagate errors per §6.12. Static checks do not prove real execution, confirmation or returns.
+Both formats support whole `RUN aisop.<name>` steps, optionally with ` -> <variable>`, using functional identifiers. Without a same-target explicit step, prepare then call via label or bare delegate_to; otherwise each actually reached explicit step calls once and the node-level declaration adds no call. Evaluate branches after return; keep routes local and propagate errors per §6.12. Static checks do not prove real execution, confirmation or returns.
 
 ---
 
@@ -191,7 +191,7 @@ graph TD
     route{Route?} -->|a| handle_a[Handle A]
     route -->|b| handle_b[Handle B]
     route -->|c| handle_c[Handle C]
-    handle_a --> merge[Merge]
+    handle_a --> merge((Merge))
     handle_b --> merge
     handle_c --> merge
 ```
@@ -203,7 +203,7 @@ graph TD
   "handle_a": { "next": ["merge"] },
   "handle_b": { "next": ["merge"] },
   "handle_c": { "next": ["merge"] },
-  "merge":    { "next": ["end"] }
+  "merge":    {}
 }
 ```
 
@@ -223,11 +223,11 @@ graph TD
 ```json
 {
   "risky_step": {
-    "next": ["continue"],
+    "next": ["continue_step"],
     "error": "error_handler"
   },
   "error_handler": {
-    "next": ["end"]
+    "next": ["end_node"]
   }
 }
 ```
@@ -245,11 +245,11 @@ Both have native error routing. Mermaid uses dashed edge `-.->`. JSON Flow uses 
 | LLM comprehension | Model/task dependent; not benchmarked here | Model/task dependent; not benchmarked here |
 | Machine-readable | Requires Mermaid parser | Native JSON |
 | Error handling | `-.->` dashed edge + `on_error` | `error` field + `on_error` |
-| Parallel join | Visual convergence + `join` in functions | Explicit `wait_for` + `join` in functions |
-| Sub-task | `aisop.<sub>` node label + `RUN aisop.sub` | `delegate_to` field + `RUN aisop.sub` |
+| Parallel join | Multiple normal incoming edges and `join` in functions | Multiple normal incoming edges and `join` in functions. `wait_for` can name the predecessors. |
+| Sub-task | Whole `aisop.<name>` node label or a whole `RUN aisop.<name>` step | `delegate_to` with a bare graph name or a whole `RUN aisop.<name>` step |
 | Visualization | Mermaid rendering for the supported notation | Needs a renderer/converter; not supplied as a full round-trip tool here |
 
-**Design principle**: Both formats share the same function definitions (§5) and metadata format (§2). The only difference is how the flow graph (§4) is expressed — Mermaid string vs JSON flow object. Both can coexist in the same program.
+**Design principle**: Both formats share the same function definitions (§5) and metadata format (§2). The only difference is how the flow graph (§4) is expressed — Mermaid string vs JSON flow object. Declare `flow_format: "hybrid"` when both representations appear in one program.
 
 ---
 

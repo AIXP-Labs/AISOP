@@ -8,16 +8,19 @@ Python utilities with no third-party runtime dependencies for loading, checking,
 |------|---------|
 | `flow_runtime.py` | Core library — Mermaid parser, loader, validator, flow analyzer, prompt builder |
 | `run.py` | CLI tool — inspect definitions and build prompts; does not execute the flow |
-| `test_all.py` | Test suite — 57 test functions (44 existing + 8 subgraph tests + 1 deployment-example check + 1 function-contract check + 3 expression, JSON-input and API-boundary checks, including 279 shared diagnostic, 114 expression and 54 raw-JSON cases) covering Mermaid parsing, JSON flow, mixed flow, all node types, flow patterns, and sys.* system calls |
+| `test_all.py` | Reference suite covering Mermaid and JSON Flow, mixed flows, flow patterns, system-call parsing, expressions, raw JSON input, and diagnostic and API boundaries |
 | `example.aisop.json` | Example flow file — greeting assistant |
-| `example_syscalls.aisop.json` | Advanced example — deployment pipeline with sys.* calls |
+| `example_syscalls.aisop.json` | Illustrative deployment fixture with sys.* calls and host prerequisites |
 | `example_subgraphs.aisop.json` | Complete hybrid subgraph/delegation/store example, identical in both directories |
 | `pyproject.toml` | Python package metadata |
 
-## Quick Start
+## Source Checkout
+
+Run these commands from the repository root. The source checkout contains the CLI, examples, and test suite.
 
 ```bash
 # Inspect a flow file
+cd reference/python
 python run.py example.aisop.json
 
 # Build a prompt (simulate runtime input)
@@ -29,7 +32,24 @@ python -B test_all.py
 
 ### Output Privacy
 
-Inspection prints program metadata and steps, and `--prompt` prints the constructed prompt. Command arguments may remain in shell history or process listings. Use synthetic input and redact credentials, personal information and unrelated business data before sharing output. Static checks, local hashes and resolver claims do not establish trust or perform automatic redaction; `.gitignore` does not remove already-tracked secrets.
+Default inspection displays program metadata, flow graphs and function definitions, which can include configuration. With `--prompt`, the CLI prints the full assembled JSON, including supplied user input. Errors and stack traces can contain local paths. Command arguments may remain in shell history or process listings. Use synthetic input and redact credentials, personal information and unrelated business data before sharing output. Static checks, local hashes and resolver claims do not establish trust or perform automatic redaction; `.gitignore` does not remove already-tracked secrets.
+
+## Installed Wheel API
+
+With a locally obtained wheel, install the library from the directory containing the artifact.
+
+```bash
+python -m pip install --no-index --no-deps ./aisop_protocol-1.0.0-py3-none-any.whl
+```
+
+```python
+from flow_runtime import parse_sys_call
+
+parsed = parse_sys_call("sys.io.confirm('Proceed?')")
+print(parsed["name"])
+```
+
+The wheel exposes the `flow_runtime` module. Use the source checkout for the documented CLI commands, examples, and tests. Compare artifacts using the dated Revision and a source fingerprint when available. See [compatibility and migration](../compatibility.md) for validation scope.
 
 ## API (flow_runtime.py)
 
@@ -38,7 +58,7 @@ from flow_runtime import load, validate, render_flow, build_prompt, parse_mermai
 
 program = load("example.aisop.json")   # Load and parse
 validate(program)                       # Structural validation (raises ValueError on error)
-print(render_flow(program))             # Print Mermaid flow diagram
+print(render_flow(program))             # Display the selected Mermaid or JSON Flow definition
 prompt = build_prompt(program, user_input="hello")  # Build runtime prompt
 
 # Parse Mermaid directly
@@ -58,11 +78,25 @@ graphs = list_graphs(program)             # Ordered {name, format} items
 
 parse_call / parseCall returns {target, store}, or null for a non-matching whole call. list_graphs / listGraphs expects a structurally valid definition and preserves graph member order. check defaults to component mode (standalone=False/false): absent local targets warn without a resolver; standalone mode rejects them without calling a resolver. An injected resolver(target) must return a strict boolean; false, exception or another type is an error. Local targets always win, and invalid local graphs cannot use an external fallback. Each actual static call position queries at most once; matching labels do not add calls, while repeated explicit steps remain separate.
 
-validate keeps its original return value and exception type (Python ValueError / JS Error), and raises only for ERROR, not WARNING. parse_mermaid / parseMermaid retains nodes, node_types and node_labels, supports five documented arrows, grouped endpoints and quoted labels, and keeps standalone nodes. Delegate priority preserves return-time branches. check is read-only; it does not execute program steps.
+`load()` strictly reads the original program file and then runs `validate()`. `validate()` performs the default component check without a resolver and only raises on errors, so both calls can succeed when a missing local target produces a warning. Run the explicit standalone `check` shown above to treat unresolved subgraph targets as errors and get the diagnostics for the structure the reference checker covers. `validate()` keeps its original return value and exception type (Python ValueError / JS Error), and raises only for ERROR, not WARNING. parse_mermaid / parseMermaid retains nodes, node_types and node_labels, supports five documented arrows, grouped endpoints and quoted labels, and keeps standalone nodes. Delegate priority preserves return-time branches. check is read-only; it does not execute program steps.
 
-The example's keywords result is its explicitly described ordered business list. Optional -> values remain local to the calling node; neither the reference checker nor output_mapping invents a universal subgraph return type.
+For a Mermaid route conflict, `parse_mermaid()` / `parseMermaid()` and `list_nodes()` / `listNodes()` preserve the existing graph view, including the last declared target in the conflicting outlet. Use `check()` to detect route conflicts in component or standalone mode. Both `validate()` and `load()` reject a route conflict.
+
+### Example Scope
+
+`example_subgraphs.aisop.json` shows explicit transfer of the authorized `request_text` through two calls and an explicit return to the caller. The matching node label does not add a second call when the same target is invoked by a reached whole-step call. The result is local until the caller explicitly outputs and maps it.
+
+`example_syscalls.aisop.json` is a deployment fixture for static inspection. A runtime harness must supply the synthetic target, immutable sample artifact, matching health endpoint, synthetic configuration, npm scripts, curl with a shell that provides `/dev/null`, and the result members used in its assertions. The host must emit a `process_done` event for each handle, allow waiting by that handle even if completion comes first, and provide the completion payload's numeric `exit_code`. The health probe expects `sys.run` to expose captured status text as `stdout`. These are fixture prerequisites. Only a current explicit approval of the displayed target, artifact and command permits deployment, and only HTTP 200 with command success permits the healthy result. Verify actual effects in the separate host checks.
 
 ### Label and Call Boundaries
+
+A directionless `graph` or `flowchart` header, with an optional ASCII semicolon, is recognized only as the first nonempty, noncomment graph statement. Later bare tokens and arrow endpoints follow the existing node grammar. Mermaid words such as `end` and `subgraph` remain available as node names; this does not add Mermaid directives.
+
+Clearly identified unregistered `sys.` names now report `AISOP_E_SYS_CALL_UNKNOWN`. Update consumers that matched the previous name diagnostic through `AISOP_E_SUBGRAPH_CALL_SYNTAX`. The existing syntax code still covers malformed RUN, delegate and system-call syntax. If an unquoted RUN and an unregistered name both cause diagnostics on one step, the RUN diagnostic precedes the name diagnostic. Each cause appears once. A quoted RUN mention is data.
+
+Name checking uses fixed Unicode 15.0.0 classes from the table embedded in this file's companion reference runtime. Both language tables are generated from the same data. Use Python with `unicodedata.unidata_version == "15.0.0"`, such as Python 3.12, to run `python -B reference/generate_sys_name_unicode.py` from the repository root. The default mode checks both tables and prints the SHA-256 of their normalized range data. Run with `--write` to regenerate. Static system-call name diagnostics use the frozen table independently of the host's Unicode data.
+
+System calls accept the §6.11 single- and double-quoted string literal escapes within their arguments. The parse helper still reports raw argument text. The spaces on either side of a storage arrow keep their own ASCII space/TAB rule. Whole-step W and quoted argument data use their respective existing rules.
 
 Ordinary apostrophes and internal quotes are label data. Quote protection starts at the first non-W quote and requires a matching close followed only by W. Protection is not trimming: node labels retain data padding, while branch-label outer W is trimmed before removing one exact outer quote pair. Backslashes remain in labels after the single JSON decoding; do not unescape twice.
 
@@ -75,6 +109,8 @@ For fully parsed rectangular labels, inspect the original label region by trimmi
 ## Function and Parameter Checks
 
 Only step[1-9][0-9]* keys and the eight existing reserved keys are allowed. Steps must be nonempty strings after fixed-W checking. Calls are analyzed in numeric step order using digit lengths and digits, without bounded numeric conversion; graph entry order and input data are unchanged. Unknown keys and invalid step values do not query the resolver or count as references; independent valid steps and UNUSED diagnostics remain.
+
+The top-level `instruction` must be `RUN aisop.main` after removing the fixed W whitespace (§4.2.2) at its beginning and end. A different target, a change to the interior separator or a return binding fails this check. For a `map` object, `iterator` must name a function declared in this program. The checker reports an invalid or undeclared name at the iterator field and keeps valid indirect calls subject to the existing partial-analysis warning.
 
 An absent execute_mode means inline; explicit values must be exact inline/agent strings. Zero-step, configuration-only and unreferenced functions are checked too. A valid agent declaration does not prove executor support; runtimes must not silently downgrade it.
 
@@ -115,9 +151,11 @@ Each issue has severity (ERROR or WARNING), code, location and message. Location
 | `AISOP_E_SUBGRAPH_STEP_VALUE` | Non-string or empty/W-only step value |
 | `AISOP_E_SUBGRAPH_EXECUTE_MODE` | Invalid explicit dispatch value, including in zero-step/unreferenced functions |
 | `AISOP_E_SUBGRAPH_PARAMS` | Invalid simple parameter declaration or name |
-| `AISOP_E_SUBGRAPH_CALL_SYNTAX` | Malformed whole RUN, RUN node label or prefixed/invalid delegate |
+| `AISOP_E_SUBGRAPH_CALL_SYNTAX` | Malformed whole RUN, RUN node label, prefixed/invalid delegate or definite system-call syntax |
+| `AISOP_E_SYS_CALL_UNKNOWN` | Unregistered system-call name at the step boundary immediately followed by an ASCII opening parenthesis (see §6.1) |
 | `AISOP_E_SUBGRAPH_CALL_MAIN` | Nested call to main |
 | `AISOP_E_SUBGRAPH_LOCAL_EDGE` | Missing current-graph next/branch/error/wait_for/on_error target |
+| `AISOP_E_SUBGRAPH_ROUTE_CONFLICT` | Different targets for one conditional label or the error outlet of a Mermaid node, reported at the first conflicting declaration |
 | `AISOP_E_SUBGRAPH_TARGET` | Missing standalone/consumer target or invalid local target |
 | `AISOP_E_SUBGRAPH_CYCLE` | Local subgraph call cycle; not an ordinary control-flow loop |
 | `AISOP_E_SUBGRAPH_CONFLICT` | Delegate, active join and map conflict |
@@ -126,8 +164,12 @@ Each issue has severity (ERROR or WARNING), code, location and message. Location
 | `AISOP_W_SUBGRAPH_PARSE_PARTIAL` | Unsupported Mermaid line, uncertain shared role or unexpanded indirect map call |
 | `AISOP_W_SUBGRAPH_NODE_REUSE` | Shared node is not uniformly entry or uniformly terminal |
 | `AISOP_W_SUBGRAPH_UNUSED` | No valid local incoming call; not a main reachability proof |
+| `AISOP_W_SUBGRAPH_OUTPUT_MAPPING` | An inline configuration-only node in a closed JSON flow has a declared mapping and no source of explicit node output |
+| `AISOP_W_SUBGRAPH_CONTEXT_FILTER` | A filtered name has no declared input at a provable fresh main entry |
 
-These static codes are distinct from the runtime error subgraph_not_found. SYS_ERROR_TYPES still contains only six sys errors, not every possible on_error key. The library does not execute calls, return/store results, propagate errors, present human confirmation or implement retries. It does not load external files or run map.iterator helpers; a resolver true is a consumer location claim, not trust or target-conformance proof.
+The two binding warnings use narrow statically provable cases. The checker makes no claim about output ambiguity arising at runtime, restored state or bindings that depend on unresolved or dynamic producers.
+
+If earlier checks produce any diagnostics, these two optional proof passes are not attempted. They establish only the narrow cases in the diagnostic table. The absence of a warning does not establish that a mapping always has exactly one output or that a runtime filter admits the intended inputs. These static codes are distinct from the runtime error subgraph_not_found. `SYS_ERROR_TYPES` exposes seven system-call error types, including `input_unavailable`. Node errors such as `output_mapping_error` and `join_merge_conflict` remain valid `on_error` keys. The library does not execute calls, return/store results, propagate errors, present human confirmation or implement retries. It does not load external files or run map.iterator helpers; a resolver true is a consumer location claim, not trust or target-conformance proof.
 
 ## sys.* System Call API
 
@@ -153,7 +195,7 @@ eval_expression("count > 0 && status != null", {"count": 5, "status": "ok"})  # 
 - Running the library and its tests uses only the standard library; no pip installation is required.
 - Building a distribution separately requires the setuptools backend in `pyproject.toml` (77+ for SPDX license metadata). This is a build dependency, not a runtime dependency.
 - Optional site builds need compatible MkDocs, Material theme and Pymdown Extensions tooling; a skipped build is not a passing build.
-- Use `python -B test_all.py` for the suite. The existing `run.py --test` wrapper does not propagate the child process's nonzero exit status and is not a release gate.
+- Run the suite directly with `python -B test_all.py` from this directory, as CI does. The `--test` option in `run.py` runs the suite beside that script and returns its exit code.
 
 ---
 

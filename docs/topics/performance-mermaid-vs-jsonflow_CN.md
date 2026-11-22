@@ -10,7 +10,7 @@
 graph TD
     N1{match} -->|matched| N2[execute_function]
     N1 -->|uncertain| N4[classify_function]
-    N2 --> N3[end_function]
+    N2 --> N3((end_function))
     N4 --> N2
 ```
 
@@ -25,7 +25,7 @@ graph TD
 }
 ```
 
-Token 数取决于 tokenizer、标签、流程结构和序列化/格式化方式。Mermaid 在某些流程中可能更紧凑，但本页没有提供 token、延迟、成本或准确率的测量对比，不承诺普遍节省比例。
+Token 数取决于 tokenizer、标签、流程结构和序列化/格式化方式。Mermaid 在某些流程中可能更紧凑，但本页没有提供 token、延迟、成本或准确率的测量对比，无法保证普遍节省 token。
 
 ## LLM 理解度
 
@@ -43,7 +43,7 @@ Token 数取决于 tokenizer、标签、流程结构和序列化/格式化方式
 
 - **复杂流程**（join、parallel、delegate、error routing）— `wait_for` 等显式字段可帮助结构审查；两种表示遵循相同的 AISOP 语义
 - **程序化处理** — JSON 可以直接被代码解析验证，Mermaid 需要字符串解析
-- **子任务** — `delegate_to` 和 `wait_for` 字段比 Mermaid 节点标签更明确
+- **子任务** — JSON Flow 用 `delegate_to` 指定被调用图的名称。
 - **结构校验** — 可直接检查对象字段；结构校验本身不证明运行时安全或真人确认
 
 ## 结论
@@ -55,7 +55,7 @@ Token 数取决于 tokenizer、标签、流程结构和序列化/格式化方式
 | 成本敏感部署 | 测量两种表示 | 取决于 tokenizer、序列化和流程 |
 | 程序化生成流程 | JSON Flow | 原生 JSON，易于构建和验证 |
 
-两种格式共享相同的函数定义和元数据。选择取决于流程复杂度和部署优先级。两种格式可以在同一程序中共存。
+两种格式共享相同的函数定义和元数据。选择取决于流程复杂度和部署优先级。同一程序混用两种表示时，声明 `flow_format: "hybrid"`。
 
 参考库只检查有限 Mermaid 子集，不执行业务流程，也不提供完整双向转换器。部分解析或静态成功不是运行时保证。
 
