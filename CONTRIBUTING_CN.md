@@ -2,9 +2,11 @@
 
 > ⚠️ **当前阶段的贡献政策**
 >
-> 我们欢迎通过 **GitHub Issues 进行讨论**。
+> 我们欢迎通过 **GitHub Issues 公开讨论**。如需提供复现，请使用最小合成示例。只分享讨论所需的脱敏细节。
 >
-> **当前不接受外部 Pull Request。** 如果您有任何建议 — bug 报告、功能想法、规范澄清或实现建议 — 请通过 Issue 描述。如果我们认为有价值，由维护者实现并在 commit/release notes 中署名感谢您。
+> 如怀疑存在安全漏洞，请通过[安全政策中的私密渠道](SECURITY.md#reporting-a-vulnerability)报告。
+>
+> **当前不接受外部 Pull Request。** 普通 Bug 报告、功能想法、规范澄清或实现建议可通过 Issue 描述。如果我们认为有价值，由维护者实现并在 commit/release notes 中署名感谢您。
 >
 > 此政策未来会重新审视。
 
@@ -18,11 +20,11 @@
 - **参考实现** — 提议其他语言的实现（Go、Java、Rust 等）
 - **文档** — 提议文档改进、教程、错别字修正
 - **测试用例** — 提议新的边界情况测试场景
-- **Bug 报告** — 报告规范或参考实现中的问题
+- **普通 Bug 报告** — 报告规范或参考实现中的非安全问题
 
 ## 贡献流程
 
-1. **打开一个 Issue**，描述您的提议、Bug 或想法
+1. **打开一个 Issue**，描述您的提议、普通 Bug 或想法
 2. **与维护者讨论** — 明确范围、设计和方法
 3. **若被采纳**，维护者将实现该变更并在 commit/release notes 中署名感谢您
 
@@ -52,7 +54,7 @@ node test_all.js
 - Python 包构建单独使用 [pyproject.toml](reference/python/pyproject.toml) 声明的 setuptools 后端，SPDX 许可证元数据目前要求 77+。
 - 可选站点构建需要与 `mkdocs.yml` 兼容的 MkDocs、Material 主题和 Pymdown Extensions 环境；工具不可用或跳过构建不能写成通过。
 - Python 包声明支持 Python 3.10+。仓库 CI 配置覆盖 Python 3.10～3.15、Node.js 24 以及 ubuntu-24.04 和 windows-2022。配置了矩阵不代表某次工作流已经运行成功。
-- CI 使用上面的直接命令。在 `reference/python` 目录也可以用 `python run.py --test` 在本地运行套件。这个入口按脚本自身所在目录定位套件，并返回测试子进程的退出码。
+- CI 使用上面的直接命令。从仓库根目录也可运行 `python reference/python/run.py --test` 或 `node reference/javascript/run.js --test`。两端包装入口都在脚本所在目录定位套件并返回其数值退出码。使用严格 CLI 形式时，把 `--strict-sys-calls` 紧接在 `--test` 之前，不加其他参数。
 
 ### 分享前的隐私检查
 

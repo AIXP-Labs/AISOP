@@ -6,9 +6,9 @@ If you discover a security vulnerability in the AISOP protocol specification or 
 
 **[Report a vulnerability on GitHub](https://github.com/AIXP-Labs/AISOP/security/advisories/new)**
 
-This keeps the report private until a fix is released and coordinated disclosure is complete.
+This channel is intended for private vulnerability reporting. Before sending sensitive details, confirm who can see the report and who will receive it.
 
-If that private-reporting entry is unavailable, do not post a sensitive reproduction publicly. You may open an issue that only requests a private contact route, without secrets or private logs; wait for a confirmed private channel before sending details. Availability of the GitHub feature is not guaranteed by this document.
+If the private-reporting entry is unavailable or you cannot confirm its audience, use a public issue only to request a private contact route. Wait for a confirmed private channel before sharing details.
 
 Please include:
 
@@ -23,7 +23,7 @@ Use a synthetic, minimal reproduction and only the version and configuration det
 
 The reference inspection commands print program metadata, flow graphs, and function definitions, including their configuration. `--prompt` prints the full assembled JSON, including user input. Errors and stack traces may contain local file paths. Command arguments may appear in shell history or process listings. Review these outputs and share only the smallest redacted excerpt needed to explain the issue. A successful static check, resolver claim or local hash does not establish trust, execute a human gate or automatically redact output. `.gitignore` does not remove files already tracked or published.
 
-See [specification §6.2](specification/aisop-spec.md) for confirmation and audit requirements: retain which confirmation step occurred, when and its decision/selection facts; sensitive prompt or option payloads may be minimized before logging without erasing or changing those facts. This does not add an obligation to record the approver's identity. The reference libraries provide neither a confirmation UI nor an audit logger, and a passing static check does not prove either runtime guarantee.
+See [specification §6.2](specification/aisop-spec.md#62-sysioconfirm--human-confirmation--inviolable) for confirmation and audit requirements: retain which confirmation step occurred, when and its decision/selection facts; sensitive prompt or option payloads may be minimized before logging without erasing or changing those facts. This does not add an obligation to record the approver's identity. The reference libraries provide neither a confirmation UI nor an audit logger, and a passing static check does not prove either runtime guarantee.
 
 ## Response Timeline
 

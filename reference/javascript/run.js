@@ -4,6 +4,7 @@
  * Usage:
  *     node run.js                              # default: example.aisop.json
  *     node run.js my_flow.aisop.json           # custom flow
+ *     node run.js --strict-sys-calls my_flow.aisop.json
  *     node run.js my_flow.aisop.json --prompt "hello"  # build prompt
  *     node run.js --test                       # run test suite
  */
@@ -11,8 +12,8 @@
 const path = require("path");
 const { load, getMetadata, getTasks, getFunctions, listNodes, renderFlow, buildPrompt } = require("./flow_runtime");
 
-function inspectFlow(filePath) {
-  const data = load(filePath);
+function inspectFlow(filePath, {strictSysCalls} = {}) {
+  const data = load(filePath, {strictSysCalls});
   const meta = getMetadata(data);
 
   console.log("=".repeat(50));
@@ -37,24 +38,45 @@ function inspectFlow(filePath) {
   }
 }
 
-function showPrompt(filePath, userInput) {
-  const data = load(filePath);
+function showPrompt(filePath, userInput, {strictSysCalls} = {}) {
+  const data = load(filePath, {strictSysCalls});
   console.log(buildPrompt(data, userInput));
 }
 
 // ── Entry point ──────────────────────────────────────────────
 
 const args = process.argv.slice(2);
+const strictSysCalls = args[0] === "--strict-sys-calls";
+if (strictSysCalls) args.shift();
 
-if (args.includes("--test")) {
+const promptIndex = args.indexOf("--prompt");
+const misplacedStrictFlag = args.some(
+  (arg, index) => arg === "--strict-sys-calls" && (promptIndex < 0 || index !== promptIndex + 1),
+);
+if (strictSysCalls || misplacedStrictFlag) {
+  const maxArgs = promptIndex >= 0 ? promptIndex + 2 : 1;
+  const testWithExtras = args.length > 1 && args[0] === "--test";
+  const hasEmptyFile = args[0] === "";
+  if (misplacedStrictFlag || promptIndex > 1 || args.length > maxArgs || testWithExtras || hasEmptyFile) {
+    console.error("Usage: --strict-sys-calls [FILE] [--prompt [TEXT]] or --strict-sys-calls --test");
+    process.exit(2);
+  }
+}
+
+const runTests = strictSysCalls ? args.length === 1 && args[0] === "--test" : args.includes("--test");
+if (runTests) {
   const { execFileSync } = require("child_process");
-  execFileSync(process.execPath, [path.join(__dirname, "test_all.js")], { stdio: "inherit" });
-} else if (args.includes("--prompt")) {
-  const idx = args.indexOf("--prompt");
-  const flowPath = idx > 0 ? args[0] : path.join(__dirname, "example.aisop.json");
-  const userInput = idx + 1 < args.length ? args[idx + 1] : "hello";
-  showPrompt(flowPath, userInput);
+  try {
+    execFileSync(process.execPath, [path.join(__dirname, "test_all.js")], { stdio: "inherit" });
+  } catch (error) {
+    if (typeof error.status !== "number") throw error;
+    process.exitCode = error.status;
+  }
+} else if (promptIndex >= 0) {
+  const flowPath = promptIndex > 0 ? args[0] : path.join(__dirname, "example.aisop.json");
+  const userInput = promptIndex + 1 < args.length ? args[promptIndex + 1] : "hello";
+  showPrompt(flowPath, userInput, {strictSysCalls});
 } else {
   const flowPath = args[0] || path.join(__dirname, "example.aisop.json");
-  inspectFlow(flowPath);
+  inspectFlow(flowPath, {strictSysCalls});
 }

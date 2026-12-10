@@ -4,38 +4,63 @@
 
 [![Apache 2.0 License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-**用 Mermaid 或 JSON Flow 流程图定义结构化 AI 程序的开放协议。**
+**AISOP V1.0.0 是用可移植的 `.aisop.json` 文件定义 AI 程序的开放协议。** Mermaid 或 JSON Flow 流程图决定执行路径，节点函数定义每一步要做什么。
 
-AISOP 使用 Mermaid 或 JSON Flow 流程图定义多步骤 AI 程序 — 支持分支、并行执行、子任务和错误处理 — 全部在一个可移植的 JSON 格式中。
+[快速开始](#quick-start) · [完整示例](#program-example) · [流图格式](#graph-formats) · [项目资源](#repository-layout)
 
-## 为什么选择 AISOP？
+[英文规范](specification/aisop-spec.md) · [中文规范](specification/aisop-spec_CN.md) · [兼容与迁移](reference/compatibility.md) · [修订历史](CHANGELOG.md)
 
-| 方案 | 定义方式 | 可移植 | 机器可读 | Token 高效 |
-|------|---------|--------|---------|-----------|
-| 自然语言提示 | 自由文本 | 是 | 否 | 否 |
-| Python / YAML 工作流 | 代码 / 配置 | 取决于运行时 | 需要合适工具 | 取决于表示方式 |
-| 可视化构建器 (Dify 等) | 工具特定格式 | 取决于导出能力 | 取决于导出能力 | 取决于表示方式 |
-| **AISOP** | **含 Mermaid 或 JSON Flow 流程图的 JSON** | **需要合规消费方** | **是** | **取决于流程** |
+<a id="quick-start"></a>
 
-AISOP 文件是包含流程图（Mermaid 或 JSON Flow）的纯 JSON — 任何语言可读、任何编辑器可编辑、可用 git 版本管理，且为 LLM 理解而优化。
+## 快速开始
+
+在仓库根目录使用 Python 3.10 或更高版本，或使用已验证的 Node.js 24 环境。运行下列源码命令无需通过 pip 或 npm 安装依赖。
+
+### 检查随附程序
+
+```bash
+python reference/python/run.py reference/python/example.aisop.json
+node reference/javascript/run.js reference/javascript/example.aisop.json
+```
+
+预期看到 `Protocol: AISOP V1.0.0`、`ID: greeting_assistant`、`Task: main` 和 `Functions (5):`。CLI 检查定义并显示元数据、流程图和函数。实际执行（含分支选择和真人确认）需要符合 AISOP 且具备程序所用能力的宿主。
+
+### 预览交给宿主的输入
+
+```bash
+python reference/python/run.py reference/python/example.aisop.json --prompt "hello"
+node reference/javascript/run.js reference/javascript/example.aisop.json --prompt "hello"
+```
+
+输出是包含两条消息的 JSON 数组。`user` 消息中的输入为 `"user_input": "hello"`，`system` 消息保留示例原有的 `{system_prompt}` 占位符。请使用合成输入，分享前[复核并脱敏输出](SECURITY.md#minimize-sensitive-data)。
+
+### 查看静态诊断
+
+CLI 概览采用组件模式，缺失本地子图产生警告时仍可能通过。如果要查看诊断，并将未解析的本地子图判为错误，请使用 [Python 指南](reference/python/README.md#subgraph-check-api)或 [JavaScript 指南](reference/javascript/README.md#subgraph-check-api)中的独立检查 API。将可选参数 `--strict-sys-calls` 放在 `run.py` 或 `run.js` 后的第一个参数位置，用于增加 [SYS 语法检查](reference/compatibility.md#optional-strict-sys-call-checks)。CLI 仍按组件模式检查子图。
+
+### 运行参考测试
+
+```bash
+python reference/python/test_all.py
+node reference/javascript/test_all.js
+```
 
 ## 文件格式
 
-AISOP 文件使用 `.aisop.json` 扩展名，由两条消息组成。以下省略式结构仅作示意，不是完整的 JSON 文档。
+`.aisop.json` 文件包含按顺序排列的两条消息，`system` 在前，`user` 在后。
 
-```json
-[
-  { "role": "system", "content": { "protocol": "AISOP V1.0.0", ... } },
-  { "role": "user",   "content": { "instruction": "...", "aisop": { ... }, "functions": { ... } } }
-]
-```
+| 位置 | 内容 |
+|----------|----------|
+| [`system.content`](specification/aisop-spec_CN.md#2-system--程序元数据) | 协议和程序元数据，包含必填的 `flow_format` |
+| [`user.content.instruction`](specification/aisop-spec_CN.md#3-user--指令与流程) | 校验仅忽略首尾属于固定空白集合 W 的字符，剩余内容须为 `RUN aisop.main` |
+| [`user.content.aisop`](specification/aisop-spec_CN.md#4-aisop--流程图) | `main` 主图及可选的命名子图 |
+| [`user.content.functions`](specification/aisop-spec_CN.md#5-functions--函数定义) | 各命名函数的步骤与可选配置 |
 
-| 元素 | 用途 |
-|------|------|
-| `system` | 程序元数据（身份、版本、描述、系统提示） |
-| `user` | 指令、用户输入、流程图、函数定义 |
+<a id="program-example"></a>
 
 ## 快速示例
+
+这个完整程序将请求分为用法说明和闲聊回复两个分支，无需外部工具调用。将示例保存到源码根目录，文件名为 `readme-greeter.aisop.json`，然后任选一条参考 CLI 命令检查。
 
 ```json
 [
@@ -44,10 +69,9 @@ AISOP 文件使用 `.aisop.json` 扩展名，由两条消息组成。以下省�
     "content": {
       "protocol": "AISOP V1.0.0",
       "axiom_0": "Human_Sovereignty_and_Wellbeing",
-      "id": "greeting_assistant",
+      "id": "readme_greeter",
       "name": "问候助手",
       "version": "1.0.0",
-      "summary": "分类用户意图并回复",
       "flow_format": "mermaid"
     }
   },
@@ -57,57 +81,68 @@ AISOP 文件使用 `.aisop.json` 扩展名，由两条消息组成。以下省�
       "instruction": "RUN aisop.main",
       "user_input": "{user_input}",
       "aisop": {
-        "main": "graph TD\n    greet[问候] --> classify{分类}\n    classify -->|question| search[搜索]\n    classify -->|chat| reply[回复]\n    search --> end_node((结束))\n    reply --> end_node"
+        "main": "graph TD\n    greet[问候] --> route{判断请求}\n    route -->|help| explain[说明用法]\n    route -->|chat| reply[闲聊回复]\n    explain --> end_node((结束))\n    reply --> end_node"
       },
       "functions": {
-        "greet":    { "step1": "向用户问好" },
-        "classify": { "step1": "判断用户意图是 question 还是 chat" },
-        "search":   { "step1": "搜索相关信息" },
-        "reply":    { "step1": "生成友好的对话回复" },
-        "end_node": { "step1": "输出最终回复给用户" }
+        "greet": {
+          "step1": "向用户问好"
+        },
+        "route": {
+          "step1": "如果用户询问本程序的用法，选择 help。其他输入一律选择 chat。"
+        },
+        "explain": {
+          "step1": "简要说明本程序如何选择分支"
+        },
+        "reply": {
+          "step1": "给出友好的闲聊回复"
+        },
+        "end_node": {
+          "step1": "输出最终回复"
+        }
       }
     }
   }
 ]
 ```
 
-流程图（Mermaid 格式）：
+```bash
+python reference/python/run.py --strict-sys-calls readme-greeter.aisop.json
+node reference/javascript/run.js --strict-sys-calls readme-greeter.aisop.json
+```
+
+预期看到 `ID: readme_greeter` 和 `Task: main`。下方的 Mermaid 图与 `aisop.main` 相同，已将 JSON 字符串中的换行转义展开。
 
 ```mermaid
 graph TD
-    greet[问候] --> classify{分类}
-    classify -->|question| search[搜索]
-    classify -->|chat| reply[回复]
-    search --> end_node((结束))
+    greet[问候] --> route{判断请求}
+    route -->|help| explain[说明用法]
+    route -->|chat| reply[闲聊回复]
+    explain --> end_node((结束))
     reply --> end_node
 ```
 
 ## 核心特性
 
-- **双流图格式** — Mermaid 字符串图或 JSON Flow 对象图。同一程序混用时须声明 `flow_format: "hybrid"`。
-- **控制流模式** — 顺序、决策、并行分叉/汇聚、委派、回环、收敛、错误路由、批量迭代、重试、数据隔离、整步子图调用、Agent 派发、真人确认、运行时断言
-- **三层分离** — 元数据、流程图、函数定义
-- **拓扑/行为分离** — 流程图定义连接，函数定义运行时行为
-- **子图支持** — `main` 与按功能命名的子图并列。节点级委派使用 Mermaid 标签或 JSON Flow 的 `delegate_to`。在这些子图调用形式中，只有整步 `RUN aisop.<name>` 可以加 ` -> <variable>`，绑定被调用方显式产出的业务完成值。顺序、错误回传与确认边界见[规范§4.4](specification/aisop-spec_CN.md#44-子图与调用)
-- **保留键** — 函数中 8 个运行时行为键（join, map, on_error, retry_policy, context_filter, output_mapping, constraints, execute_mode）
-- **`sys.*` 系统调用** — 24项协议保留调用，涵盖真人确认（不可绕过的sys.io.confirm）、I/O、断言、模型调用、代码执行与状态管理（见§6）
-- **错误处理** — Mermaid `-.->` 或 JSON 错误边，函数通过 `on_error` 路由错误。参考库的 `SYS_ERROR_TYPES` 公开七项系统调用错误，包括 `input_unavailable`。[规范 §6.12](specification/aisop-spec_CN.md#612-标准错误类型) 另列子图错误 `subgraph_not_found` 及两项节点错误 `output_mapping_error`、`join_merge_conflict`。
-- **变量替换** — `{system_prompt}`、`{user_input}` 在运行时替换
-- **紧凑表示** — Mermaid 在某些流程中可能更短；token 数取决于流程、tokenizer 和序列化方式，无法保证普遍节省 token
-- **运行时零依赖** — Python 和 JavaScript 检查库仅使用标准库或内置模块；包构建和文档站有独立要求
-- **运行时中立** — 消费方必须实现适用的 AISOP 语义，不代表任意 AI 宿主都自动兼容
+- **子图。** 节点可通过 Mermaid 标签或 JSON Flow 的 `delegate_to` 委派子图。整步 `RUN aisop.<name> -> <variable>` 可绑定被调用方显式产出的业务完成值。 [子图调用](specification/aisop-spec_CN.md#44-子图与调用)
+- **执行策略。** 函数配置涵盖汇聚、迭代、错误、重试、上下文过滤、输出映射、约束及执行模式。 [函数保留键](specification/aisop-spec_CN.md#52-保留键)
+- **系统调用。** 协议定义 I/O、真人确认、断言、模型及代码调用和状态操作。沿 `sys.io.confirm` 的成功路径继续需要人的明确批准。 [系统调用](specification/aisop-spec_CN.md#6-sys--系统调用) · [真人确认](specification/aisop-spec_CN.md#62-sysioconfirm--人类确认-不可侵犯)
+- **输入替换。** 协议只在规定的字段中替换 `{system_prompt}` 和 `{user_input}`。 [变量替换](specification/aisop-spec_CN.md#7-变量替换)
+
+<a id="graph-formats"></a>
 
 ## 流图格式
 
-AISOP 要求声明 `flow_format`。字符串图用 `"mermaid"`，对象图用 `"jsonflow"`，同一程序混用两种图时用 `"hybrid"`。
+在 `system.content.flow_format` 中选择 `"mermaid"`、`"jsonflow"` 或 `"hybrid"`。混用两种图时须使用 `"hybrid"`。
 
 ### Mermaid（字符串）
+
+在受支持的 Mermaid 子集中，按书写顺序首次出现的节点名就是入口，即使当时还未声明形状。见[规范 §4.2](specification/aisop-spec_CN.md#42-mermaid-格式)。
 
 | 形状 | 语法 | 含义 |
 |------|------|------|
 | 矩形 | `name[text]` | 处理 — 执行后继续 |
 | 菱形 | `name{text}` | 决策 — 条件分支 |
-| 圆形 | `name((text))` | 结束 — 终止任务 |
+| 圆形 | `name((text))` | 结束 — 执行该节点定义的步骤。在单路径执行中，结束节点成功后完成当前图。[并行分支的处理仍待定](DEFERRED.md#carried-forward) |
 | 矩形 | `name[aisop.sub]` | 委派 — 调用子任务 |
 
 | 边 | 语法 | 含义 |
@@ -118,16 +153,30 @@ AISOP 要求声明 `flow_format`。字符串图用 `"mermaid"`，对象图用 `"
 
 ### JSON Flow（对象）
 
+要把完整示例从 Mermaid 改为 JSON Flow，将 `system.content.flow_format` 设为 `"jsonflow"`，并用下方对象替换 `user.content.aisop.main`。函数定义保持原样。第一项 `greet` 决定入口。序列化时保留节点键的声明顺序。见[规范 §4.3](specification/aisop-spec_CN.md#43-json-flow-格式)。
+
+```json
+{
+  "greet": {"next": ["route"]},
+  "route": {"branches": {"help": "explain", "chat": "reply"}},
+  "explain": {"next": ["end_node"]},
+  "reply": {"next": ["end_node"]},
+  "end_node": {}
+}
+```
+
 | 字段 | 类型 | 含义 |
 |------|------|------|
 | `next` | string[] | 可省略，无默认值。若声明，必须是非空数组，元素为本图已声明且互不相同的有效节点名。数组中的次序确定目标的声明顺序。1 个 = 顺序，2 个及以上 = 并行分叉。 |
 | `branches` | object | 条件分支：`{标签: 目标}` |
 | `error` | string | 错误处理节点 |
 | `delegate_to` | string | 按名称调用子任务 |
-| `wait_for` | string[] | 表示汇聚拓扑；join 行为还要求 join 配置和多条正常入边。 |
-| `{}` | — | 结束 — 终止任务 |
+| `wait_for` | string[] | 可选，用于描述汇聚拓扑。启用 join 需要函数级 `join` 配置，以及来自至少两个不同源节点的正常入边。拓扑规则和 join 如何确定等待分支见[§4.3.2](specification/aisop-spec_CN.md#432-节点类型推断)和[§5.2.2](specification/aisop-spec_CN.md#522-join)。 |
+| `{}` | — | 结束 — 执行该节点定义的步骤。在单路径执行中，结束节点成功后完成当前图。[并行分支的处理仍待定](DEFERRED.md#carried-forward) |
 
 ## 控制流模式
+
+下表展示可组合的片段。多个正常入边可以形成收敛，只有配置了函数级 `join` 才按汇聚规则等待分支。
 
 | 模式 | Mermaid（§4.2） | JSON Flow（§4.3） | 函数（§5） / sys（§6） |
 |------|----------------|------------------|-----------|
@@ -135,111 +184,37 @@ AISOP 要求声明 `flow_format`。字符串图用 `"mermaid"`，对象图用 `"
 | 二分支 | `A -->\|yes\| B`, `A -->\|no\| C` | `"branches": {"yes": "B", "no": "C"}` | — |
 | 多分支 | `A -->\|label\| B`, ... | `"branches": {"label": "B", ...}` | — |
 | 并行分叉 | `A --> B`, `A --> C` | `"next": ["B", "C"]` | — |
-| 并行汇聚 | `B --> D`, `C --> D` | B 和 C 分别声明 `"next": ["D"]`，D 声明 `"wait_for": ["B", "C"]`。 | `"join": {"merge_strategy": "array"}` |
+| 并行汇聚 | `B --> D`, `C --> D` | B 和 C 分别声明 `"next": ["D"]`，D 可声明 `"wait_for": ["B", "C"]`。 | `"join": {"merge_strategy": "array"}` |
 | 回环 | 分支目标 → 较早节点 | 分支目标 → 较早节点 | — |
 | 子任务 | `A[aisop.sub]` | `"delegate_to": "sub"` | — |
 | 收敛 | 多个 → 同一目标 | 多个 → 同一目标 | — |
 | 错误路由 | `A -.-> E` | `"error": "E"` | `"on_error": {"command_timeout": "t"}` |
 | 批量迭代 | — | — | `"map": {"items_path": "...", "iterator": "process_item"}` |
 | 重试 | — | — | `"retry_policy": {"max_attempts": 3}` |
-| 数据隔离 | — | — | `"context_filter": {"include": [...]}` |
+| 上下文过滤 | — | — | `"context_filter": {"include": [...]}` |
 | 整步子图调用 | — | — | 独占整步：`RUN aisop.sub` |
 | Agent 派发 | — | — | `"execute_mode": "agent"` |
 | HITL 确认 | — | — | `sys.io.confirm('...')` (§6.2) |
 | 运行时断言 | — | — | `sys.assert('...', '...')` (§6.5) |
 | 后台任务 | — | — | `sys.run.bg('...')` (§6.4) |
 
-## 快速开始
-
-以下命令从源码检出目录运行。[Python](reference/python/README.md) 和 [JavaScript](reference/javascript/README.md) 参考指南另有本地安装包的 API 用法。
-
-**Python：**
-
-```bash
-cd reference/python
-python run.py example.aisop.json
-python test_all.py
-```
-
-**JavaScript：**
-
-```bash
-cd reference/javascript
-node run.js example.aisop.json
-node test_all.js
-```
-
-上述 `run.py` 和 `run.js` 命令默认加载并检查示例，输出检查结果。使用 `--prompt` 可输出组装后的完整 JSON。参考工具不执行业务流程，也不能证明宿主实际执行了真人确认或按规范传播错误。两个参考目录均包含完整子图示例 `example_subgraphs.aisop.json`。各修订的对照基线和验证范围见[兼容与迁移说明](reference/compatibility.md)。
-
 ### 环境与数据边界
 
-运行参考实现及其测试无需通过 pip 或 npm 安装依赖。Python 包声明支持 Python 3.10+。仓库 CI 配置覆盖 Python 3.10～3.15、Node.js 24 以及 ubuntu-24.04 和 windows-2022。配置了矩阵不代表某次工作流已经运行成功。
+从源码运行参考工具和测试只需对应的解释器。版本和操作系统矩阵见 [CI 配置](.github/workflows/validate.yml)。构建 [Python 包](reference/python/pyproject.toml)和[文档站](mkdocs.yml)有各自的依赖要求。
 
-单独构建 Python 包需要 `reference/python/pyproject.toml` 声明的 setuptools 后端（SPDX 许可证元数据要求 77+）。构建可选文档站需要兼容的 MkDocs、Material 主题和 Pymdown Extensions 环境。它们不是运行依赖；未构建不能记为构建通过。
+检查命令会输出程序定义和配置，`--prompt` 会输出传入的输入。错误日志可能包含本机路径，命令参数可能出现在 shell 历史或进程列表中。只分享所需的脱敏片段。即使程序通过检查，或文件被 Git 忽略，分享前也要复核实际内容。 [输出隐私](SECURITY.md#minimize-sensitive-data)
 
-检查命令会输出程序元数据、流程图和函数定义（含配置）。`--prompt` 会输出包含用户输入的完整组合 JSON。错误和堆栈跟踪可能包含本机文件路径。命令参数可能出现在 shell 历史或进程列表中。请使用合成输入，移除秘密和个人信息，只分享所需的最小脱敏片段。脱敏和信任须单独核验，检查结果和 `.gitignore` 无法代替这两项核验。详见[安全政策](SECURITY.md#minimize-sensitive-data)。
+<a id="repository-layout"></a>
 
 ## 项目结构
 
-```
-AISOP-Protocol/
-  specification/
-    aisop-spec.md              # 协议规范 (V1.0.0)
-    aisop-spec_CN.md           # 协议规范 — 中文版
-  reference/
-    python/
-      flow_runtime.py                # Python 参考实现
-      example.aisop.json             # 示例流程定义
-      example_syscalls.aisop.json    # 高级示例（sys.* 调用）
-      example_subgraphs.aisop.json   # 子图、委派及节点局部结果
-      test_all.py                    # 参考测试套件
-      run.py                         # 命令行工具
-      pyproject.toml                 # Python 包元数据
-      LICENSE                        # Apache 2.0 许可证（包内副本）
-      NOTICE                         # Apache 2.0 归属声明（包内副本）
-      README.md                      # 实现说明
-    javascript/
-      flow_runtime.js                # JavaScript 参考实现
-      example.aisop.json             # 示例流程定义
-      example_syscalls.aisop.json    # 高级示例（sys.* 调用）
-      example_subgraphs.aisop.json   # 子图、委派及节点局部结果
-      test_all.js                    # 参考测试套件
-      run.js                         # 命令行工具
-      package.json                   # npm 包元数据
-      LICENSE                        # Apache 2.0 许可证（包内副本）
-      NOTICE                         # Apache 2.0 归属声明（包内副本）
-      README.md                      # 实现说明
-  docs/
-    index.md                                  # 文档站首页
-    topics/
-      what-is-aisop.md                        # 介绍与背景
-      comparison-mermaid-vs-jsonflow.md       # Mermaid vs JSON Flow 对比
-      comparison-mermaid-vs-jsonflow_CN.md    # 对比 — 中文版
-      performance-mermaid-vs-jsonflow.md      # 性能分析
-      performance-mermaid-vs-jsonflow_CN.md   # 性能分析 — 中文版
-    adrs/
-      adr-001-mermaid-as-primary-format.md    # ADR 镜像（mkdocs 站点用）
-      adr-002-sys-io-confirm-immutability.md  # ADR 镜像（mkdocs 站点用）
-      adr-003-step-mode-exclusivity.md        # 一步一模式
-      adr-004-subgraph-invocation-rules.md     # 子图调用规则
-  adrs/
-    adr-template.md                # ADR 模板
-    adr-001-mermaid-as-primary-format.md       # 格式选择决策
-    adr-002-sys-io-confirm-immutability.md     # Axiom 0 执行层保证决策
-    adr-003-step-mode-exclusivity.md        # 一步一模式
-    adr-004-subgraph-invocation-rules.md     # 子图调用规则
-  README.md
-  README_CN.md
-  CONTRIBUTING.md                # 英文贡献指南
-  CONTRIBUTING_CN.md             # 中文贡献指南
-  CODE_OF_CONDUCT.md             # 行为准则（公理 0 承诺）
-  GOVERNANCE.md                  # 非独占生态分工与格式维护
-  SECURITY.md                    # 安全漏洞报告政策
-  LICENSE                        # Apache 2.0 许可证
-  NOTICE                         # Apache 2.0 归属声明
-  CHANGELOG.md                   # 版本历史
-  mkdocs.yml                     # MkDocs 文档站点配置
-```
+| 要找的内容 | 从这里开始 |
+|---------|------------|
+| 协议规则和设计决策 | [规范](specification/aisop-spec_CN.md) · [决策记录](adrs/) |
+| 参考命令、API 和诊断 | [Python 指南](reference/python/README.md) · [JavaScript 指南](reference/javascript/README.md) |
+| 可检查的示例 | [问候程序](reference/python/example.aisop.json) · [子图与委派](reference/python/example_subgraphs.aisop.json) · [系统调用](reference/python/example_syscalls.aisop.json) |
+| 兼容性与暂缓事项 | [检查器覆盖和迁移](reference/compatibility.md) · [暂缓事项](DEFERRED.md) |
+| 文档索引和修订历史 | [文档索引](docs/index.md) · [修订记录](CHANGELOG.md) |
 
 ## AIXP Labs [aixp.dev](https://aixp.dev)
 
@@ -292,7 +267,7 @@ AISOP 以**公理 0：人类主权与福祉**为基础 — AI 系统服务于人
 
 ---
 
-Align Axiom 0: Human Sovereignty and Wellbeing. Version: AISOP V1.0.0. <www.aisop.dev>
+Align Axiom 0: Human Sovereignty and Wellbeing. Version: AISOP V1.0.0. www.aisop.dev
 
 <a id="values-philosophy"></a>
 

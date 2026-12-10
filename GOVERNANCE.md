@@ -65,13 +65,53 @@ The execution-layer guarantee of Axiom 0 in AISOP is the **`sys.io.confirm` immu
 
 ## Versioning
 
-Changes to the AISOP protocol follow strict Semantic Versioning (SemVer):
+AISOP protocol version numbers follow Semantic Versioning (SemVer). A published version can also receive [dated revisions](#dated-revisions), which keep its version number and are limited as described in that section. A new version number is assigned as follows:
 
 - **Major**: Breaking changes to the `.aisop.json` schema or `sys.*` semantics
 - **Minor**: Backward-compatible additions (new `sys.*` calls, new control flow constructs)
 - **Patch**: Bug fixes, documentation corrections, non-normative clarifications
 
 The Axiom 0 immutability constraint supersedes all versioning rules.
+
+### Dated revisions
+
+The [changelog](CHANGELOG.md) records dated protocol revisions. A dated revision is identified by its protocol version and date together with an immutable source revision or source-tree fingerprint. See the [compatibility notes](reference/compatibility.md) for comparison baselines and migration guidance.
+
+Reference package versions and dated protocol revisions are separate identities. A package's registry, name, version and artifact digest identify its published artifact. A source revision or source-tree fingerprint identifies the source of a local checkout or locally built reference package.
+
+A reference package published to a package registry states the protocol version and dated revision it implements. A package version published to a package registry is not reused for different contents.
+
+The Major, Minor and Patch rules above apply when a new version number is assigned. A dated revision is a separate category and is not a Patch release. A Patch release remains limited to bug fixes, documentation corrections and non-normative clarifications; a dated revision is limited to the changes listed below, some of which are normative. Defining an execution outcome that the existing text leaves undefined or open to more than one reading is not a breaking change to `sys.*` semantics under the Major rule above, and rejecting input that the existing declarations already make non-conformant does not change the `.aisop.json` schema.
+
+The changes a dated revision may make are:
+
+1. clarifications of rules that the existing text already implies;
+2. optional checks or profiles that take effect only when explicitly enabled;
+3. warnings that do not change acceptance;
+4. coverage notes, known limitations, and corrections or additions to examples, documentation or this governance document that change no protocol requirement;
+5. definitions of execution outcomes that the existing text leaves undefined or open to more than one reading;
+6. corrections of a normative requirement that conflicts with another requirement for the same program or that depends on the behavior of a reference implementation;
+7. changes to the `sys.io.confirm` rules in §6.2 of the [specification](specification/aisop-spec.md) that can only result in fewer approvals or in stopped execution;
+8. rejection of input that the existing declarations already make non-conformant, such as a value of the wrong declared type, a missing required member, a value above a declared maximum or a form that an explicit rule excludes.
+
+A definition under item 5 may make a program non-conformant only if the reference checkers in their default mode already reject that program and the definition makes no known program non-conformant. A rejection under item 8 is allowed only if no known program that the reference checkers accepted in their default mode before the revision is newly rejected. Where it is disputed whether the existing text already makes an input non-conformant, the maintainers rule on each such rejection individually. Apart from these cases, a dated revision must not make a program that conforms to the existing text non-conformant or rejected by the reference checkers in their default mode, except that a change under item 6 or 7 may make such a program non-conformant. Only items 6 and 7 allow a dated revision to change a requirement that the existing text defines; any other such change follows the rules above for a new version number.
+
+The compatibility notes for a revision identify the known programs it measured. Inputs constructed to test a check are not known programs.
+
+Changes to the reference checkers that change only their performance, or only which diagnostics they report for input they already reject in their default mode, are recorded in the changelog and are not limited by this list.
+
+A dated revision adds no `sys.*` call, control-flow construct, program field, standard error type or standard reason value. Such additions require a new version number. Axiom 0 and the `sys.io.confirm` immutability above apply to dated revisions as to every release.
+
+The changelog entry of a dated revision records, directly or through the compatibility notes it links:
+
+- its comparison baseline;
+- for each new rejection and each change under items 6 and 7, the chosen reading, the measured effect on known programs and a migration;
+- for each change under items 6 and 7, the requirement it replaces;
+- for each definition of execution outcomes, the host behaviors that change.
+
+The entry also states that runtime compatibility with earlier hosts is unverified, apart from any tested builds and cases it names.
+
+The limits above on what a dated revision may change, and the records its changelog entry must contain, apply to the dated revision that adds them to this document and to every later dated revision. Earlier V1.0.0 revisions were not bound by them. For example, the 2026-11-15 and 2026-11-16 revisions changed acceptance and execution semantics, and the 2026-11-20 revision added standard error types and reasons. Their changelog entries describe these changes.
 
 ## Protocol Steering
 

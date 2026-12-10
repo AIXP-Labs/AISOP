@@ -4,14 +4,18 @@
 **Date**: 2026-11-15
 **Deciders**: AISOP maintainers
 
+> **Current V1.0.0 routing and diagnostics.** Match the exact `on_error` type first, then `default`, then the current graph's Mermaid or JSON Flow error edge. An unhandled subgraph failure propagates to the parent call node. The Python and JavaScript reference libraries expose seven system-call error types through `SYS_ERROR_TYPES`. See the dated clarification below and [specification §6.12](https://github.com/AIXP-Labs/AISOP/blob/main/specification/aisop-spec.md#612-standard-error-types).
+
 ## Context
 
 Peer aisop graphs already exist, but calling, returning, target resolution and shared-function interpretation need explicit rules independent of any host or derived protocol.
 
 ## Decision
 
+> **Original decision.** Use the current ordering above for error routing.
+
 - Graphs remain peers of main; sub_mermaid/sub_jsonflow are descriptions, not new containers. Prefer functional ASCII identifiers.
-- Keep Mermaid whole aisop.<name> labels, bare JSON delegate_to names, and whole RUN steps with optional node-local result storage. See [ADR-003](adr-003-step-mode-exclusivity.md).
+- Keep Mermaid whole `aisop.<name>` labels, bare JSON `delegate_to` names, and whole `RUN` steps with optional node-local result storage. See [ADR-003](adr-003-step-mode-exclusivity.md).
 - Prepare before implicit delegation. Same-target explicit steps locate calls within preparation/result handling; each actually reached step calls once and labels add no extra call. Failure or rejection can prevent later calls.
 - Resolve valid local targets first. A standalone file rejects absent targets. Components may use a strict-boolean consumer callback; callback exceptions and non-booleans are errors, and unresolved targets without it warn. A consumer claim is not trust or target-conformance proof.
 - Keep parent locals until that parent completes; restrict child context and explicitly define business completion outputs. Do not add a universal return field, global last_result or implicit context merge.
@@ -26,7 +30,7 @@ New subgraph containers, prefixed JSON delegates, host-specific directory loadin
 
 ## Consequences
 
-The reference checker supports a finite Mermaid subset and reports unsupported lines as PARSE_PARTIAL. It cannot prove runtime returns, error propagation, confirmation, actual call counts, cross-file acyclicity or full reachability. Static ERROR is not downgraded by an on_error handler. The six SYS_ERROR_TYPES remain a sys-only subset.
+The reference checker supports a finite Mermaid subset and reports unsupported lines as PARSE_PARTIAL. It cannot prove runtime returns, error propagation, confirmation, actual call counts, cross-file acyclicity or full reachability. Static ERROR is not downgraded by an on_error handler. The six `SYS_ERROR_TYPES` remain a sys-only subset.
 
 ## References
 

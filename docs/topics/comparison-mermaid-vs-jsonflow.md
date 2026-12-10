@@ -104,21 +104,33 @@ graph TD
 **Mermaid:**
 ```mermaid
 graph TD
-    step_a[Step A] --> sync[Sync]
-    step_b[Step B] --> sync
-    sync --> finish[Finish]
+    prepare[Prepare] --> step_a[Step A]
+    prepare --> step_b[Step B]
+    step_a --> sync[Sync]
+    step_b --> sync
+    sync --> finish((Finish))
 ```
 
 **JSON Flow:**
 ```json
 {
-  "step_a": { "next": ["sync"] },
-  "step_b": { "next": ["sync"] },
-  "sync":   { "wait_for": ["step_a", "step_b"], "next": ["finish"] }
+  "prepare": { "next": ["step_a", "step_b"] },
+  "step_a":  { "next": ["sync"] },
+  "step_b":  { "next": ["sync"] },
+  "sync":    { "wait_for": ["step_a", "step_b"], "next": ["finish"] },
+  "finish":  {}
 }
 ```
 
-An active join requires multiple normal incoming edges to the receiving node and a `join` configuration in its function. JSON Flow can use `wait_for` to list the predecessors. Mermaid shows convergence through edges. Both formats follow the same execution rules.
+In either format, `prepare` forks to `step_a` and `step_b`. Those nodes provide separate normal incoming routes to `sync`. Add the following entry to `user.content.functions` to enable the join.
+
+```json
+{
+  "sync": { "join": { "merge_strategy": "array", "timeout_seconds": 60 } }
+}
+```
+
+JSON Flow's `wait_for` describes convergence topology. The runtime derives the waiting set from the join's branch association rules. See [§4.3.2](https://github.com/AIXP-Labs/AISOP/blob/main/specification/aisop-spec.md#432-node-type-inference) and [§5.2.2](https://github.com/AIXP-Labs/AISOP/blob/main/specification/aisop-spec.md#522-join).
 
 ---
 
@@ -245,7 +257,7 @@ Both have native error routing. Mermaid uses dashed edge `-.->`. JSON Flow uses 
 | LLM comprehension | Model/task dependent; not benchmarked here | Model/task dependent; not benchmarked here |
 | Machine-readable | Requires Mermaid parser | Native JSON |
 | Error handling | `-.->` dashed edge + `on_error` | `error` field + `on_error` |
-| Parallel join | Multiple normal incoming edges and `join` in functions | Multiple normal incoming edges and `join` in functions. `wait_for` can name the predecessors. |
+| Parallel join | Multiple normal incoming edges and `join` in functions | Same join requirements. Optional `wait_for` describes topology only. |
 | Sub-task | Whole `aisop.<name>` node label or a whole `RUN aisop.<name>` step | `delegate_to` with a bare graph name or a whole `RUN aisop.<name>` step |
 | Visualization | Mermaid rendering for the supported notation | Needs a renderer/converter; not supplied as a full round-trip tool here |
 

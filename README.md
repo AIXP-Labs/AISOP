@@ -4,38 +4,63 @@
 
 [![Apache 2.0 License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-**An open protocol for defining structured AI programs using Mermaid or JSON Flow graphs.**
+**AISOP V1.0.0 is an open protocol for defining AI programs in portable `.aisop.json` files.** A Mermaid or JSON Flow graph defines the execution path, and node functions define what each step does.
 
-AISOP enables defining multi-step AI programs with visual (Mermaid) or structured (JSON Flow) control flow — branching, parallel execution, sub-tasks, and error handling — all in a single portable JSON format.
+[Quick start](#quick-start) · [Complete example](#program-example) · [Flow formats](#graph-formats) · [Project resources](#repository-layout)
 
-## Why AISOP?
+[English specification](specification/aisop-spec.md) · [Chinese specification](specification/aisop-spec_CN.md) · [Compatibility and migration](reference/compatibility.md) · [Revision history](CHANGELOG.md)
 
-| Approach | Definition | Portable | Machine-readable | Token-efficient |
-|----------|-----------|----------|-----------------|-----------------|
-| Natural language prompts | Free text | Yes | No | No |
-| Python / YAML workflows | Code / config | Runtime-dependent | With suitable tooling | Representation-dependent |
-| Visual builders (Dify, etc.) | Tool-specific format | Export-dependent | Export-dependent | Representation-dependent |
-| **AISOP** | **JSON with Mermaid or JSON Flow graphs** | **With conformant consumers** | **Yes** | **Workflow-dependent** |
+<a id="quick-start"></a>
 
-AISOP files are plain JSON with flow graphs (Mermaid or JSON Flow) — readable by any language, editable in any editor, versionable in git, and optimized for LLM comprehension.
+## Getting Started
+
+From the repository root, use Python 3.10+ or the verified Node.js 24 environment. The source commands below need no pip or npm installation.
+
+### Inspect the Supplied Program
+
+```bash
+python reference/python/run.py reference/python/example.aisop.json
+node reference/javascript/run.js reference/javascript/example.aisop.json
+```
+
+Expect `Protocol: AISOP V1.0.0`, `ID: greeting_assistant`, `Task: main` and `Functions (5):`. The CLI checks the definition and prints metadata, graphs and functions. Running the program, including branch selection and human confirmation, requires a conformant host with the capabilities the program uses.
+
+### Preview the Host Input
+
+```bash
+python reference/python/run.py reference/python/example.aisop.json --prompt "hello"
+node reference/javascript/run.js reference/javascript/example.aisop.json --prompt "hello"
+```
+
+The output is a two-message JSON array. The `user` message contains `"user_input": "hello"`, and the `system` message retains the example's literal `{system_prompt}`. Use synthetic input and [review and redact the output](SECURITY.md#minimize-sensitive-data) before sharing it.
+
+### Read Static Diagnostics
+
+The CLI overview uses component mode and can succeed when a missing local subgraph produces a warning. To see diagnostics and treat an unresolved local subgraph as an error, use the standalone API in the [Python guide](reference/python/README.md#subgraph-check-api) or [JavaScript guide](reference/javascript/README.md#subgraph-check-api). Pass the optional `--strict-sys-calls` flag as the first argument after `run.py` or `run.js` to add [SYS syntax checks](reference/compatibility.md#optional-strict-sys-call-checks). The CLI still checks subgraphs in component mode.
+
+### Run Reference Tests
+
+```bash
+python reference/python/test_all.py
+node reference/javascript/test_all.js
+```
 
 ## File Format
 
-AISOP files use the `.aisop.json` extension and contain two messages. The abbreviated outline below is schematic, not a complete JSON document.
+An `.aisop.json` file contains exactly two messages in order, `system` followed by `user`.
 
-```json
-[
-  { "role": "system", "content": { "protocol": "AISOP V1.0.0", ... } },
-  { "role": "user",   "content": { "instruction": "...", "aisop": { ... }, "functions": { ... } } }
-]
-```
+| Location | Contents |
+|----------|----------|
+| [`system.content`](specification/aisop-spec.md#2-system--program-metadata) | Protocol and program metadata, including the required `flow_format` |
+| [`user.content.instruction`](specification/aisop-spec.md#3-user--instruction--flow) | `RUN aisop.main`, after validation ignores only leading and trailing characters in the fixed whitespace set W |
+| [`user.content.aisop`](specification/aisop-spec.md#4-aisop--flow-graph) | The `main` graph and any named subgraphs |
+| [`user.content.functions`](specification/aisop-spec.md#5-functions--function-definitions) | Steps and optional configuration for each named function |
 
-| Element | Purpose |
-|---------|---------|
-| `system` | Program metadata (identity, version, description, system prompt) |
-| `user` | Instruction, user input, flow graph, and function definitions |
+<a id="program-example"></a>
 
 ## Quick Example
+
+This complete program routes requests to a usage explanation or a chat reply, without external tool calls. Save the example as `readme-greeter.aisop.json` in the source root, then inspect it with either reference CLI.
 
 ```json
 [
@@ -44,10 +69,9 @@ AISOP files use the `.aisop.json` extension and contain two messages. The abbrev
     "content": {
       "protocol": "AISOP V1.0.0",
       "axiom_0": "Human_Sovereignty_and_Wellbeing",
-      "id": "greeting_assistant",
+      "id": "readme_greeter",
       "name": "Greeting Assistant",
       "version": "1.0.0",
-      "summary": "Classify user intent and respond",
       "flow_format": "mermaid"
     }
   },
@@ -57,57 +81,68 @@ AISOP files use the `.aisop.json` extension and contain two messages. The abbrev
       "instruction": "RUN aisop.main",
       "user_input": "{user_input}",
       "aisop": {
-        "main": "graph TD\n    greet[Greet] --> classify{Classify}\n    classify -->|question| search[Search]\n    classify -->|chat| reply[Reply]\n    search --> end_node((End))\n    reply --> end_node"
+        "main": "graph TD\n    greet[Greet] --> route{Route request}\n    route -->|help| explain[Explain usage]\n    route -->|chat| reply[Reply to chat]\n    explain --> end_node((End))\n    reply --> end_node"
       },
       "functions": {
-        "greet":    { "step1": "Say hello to the user" },
-        "classify": { "step1": "Classify user intent as 'question' or 'chat'" },
-        "search":   { "step1": "Search for relevant info" },
-        "reply":    { "step1": "Generate a friendly reply" },
-        "end_node": { "step1": "Output final response" }
+        "greet": {
+          "step1": "Greet the user"
+        },
+        "route": {
+          "step1": "Choose help for questions about how to use this program. Choose chat for all other inputs."
+        },
+        "explain": {
+          "step1": "Briefly explain how this program routes requests"
+        },
+        "reply": {
+          "step1": "Give a friendly reply"
+        },
+        "end_node": {
+          "step1": "Output the final response"
+        }
       }
     }
   }
 ]
 ```
 
-The flow graph (Mermaid format):
+```bash
+python reference/python/run.py --strict-sys-calls readme-greeter.aisop.json
+node reference/javascript/run.js --strict-sys-calls readme-greeter.aisop.json
+```
+
+Expect `ID: readme_greeter` and `Task: main`. The Mermaid diagram below is the same graph as `aisop.main` with its JSON newline escapes expanded.
 
 ```mermaid
 graph TD
-    greet[Greet] --> classify{Classify}
-    classify -->|question| search[Search]
-    classify -->|chat| reply[Reply]
-    search --> end_node((End))
+    greet[Greet] --> route{Route request}
+    route -->|help| explain[Explain usage]
+    route -->|chat| reply[Reply to chat]
+    explain --> end_node((End))
     reply --> end_node
 ```
 
 ## Key Features
 
-- **Dual Flow Format** — Mermaid string graphs or JSON Flow object graphs. Declare `flow_format: "hybrid"` to mix them in the same program.
-- **Control Flow Patterns** — sequential, decision, parallel fork/join, delegate, loop, convergence, error routing, batch iterate, retry, data isolation, whole-step subgraph call, agent dispatch, HITL confirmation, runtime assertion
-- **Three-Layer Separation** — metadata, flow graph, function definitions
-- **Topology / Behavior Split** — flow graph defines connections, functions define runtime behavior
-- **Subgraph Support** — `main` and functionally named subgraphs are peers. Node-level delegation uses a Mermaid label or JSON Flow `delegate_to`. Of these forms, only a whole-step `RUN aisop.<name>` can include ` -> <variable>` to bind the callee's explicit business completion output. See [§4.4](specification/aisop-spec.md#44-subgraphs-and-calls) for ordering, error propagation and confirmation boundaries
-- **Reserved Keys** — 8 runtime behavior keys in functions (join, map, on_error, retry_policy, context_filter, output_mapping, constraints, execute_mode)
-- **`sys.*` System Calls** — 24 protocol-reserved system calls for human confirmation (🔒 inviolable `sys.io.confirm`), I/O, assertions, model invocation, code execution, and state management (see §6)
-- **Error Handling** — Mermaid `-.->` or JSON error edges, with function-level `on_error` routing. The reference `SYS_ERROR_TYPES` exposes seven system-call errors, including `input_unavailable`. [Specification §6.12](specification/aisop-spec.md#612-standard-error-types) lists the separate subgraph error `subgraph_not_found` and node errors `output_mapping_error` and `join_merge_conflict`.
-- **Variable Substitution** — `{system_prompt}`, `{user_input}` replaced at runtime
-- **Compact Notation** — Mermaid can be shorter for some flows; token counts depend on the workflow, tokenizer and serialization, not a universal saving
-- **Zero Runtime Dependencies** — Python and JavaScript inspection libraries use only standard/built-in modules; package builds and the documentation site have separate requirements
-- **Runtime-Neutral** — Consumers must implement the applicable AISOP semantics; compatibility is not automatic for every AI host
+- **Subgraphs.** A node can delegate by Mermaid label or JSON Flow `delegate_to`. A whole-step `RUN aisop.<name> -> <variable>` can bind the callee's explicit business completion output. [Subgraph invocation](specification/aisop-spec.md#44-subgraphs-and-calls)
+- **Execution policies.** Function configuration covers joins, iteration, errors, retries, context filtering, output mapping, constraints and execution mode. [Reserved function keys](specification/aisop-spec.md#52-reserved-keys)
+- **System calls.** The protocol defines I/O, human confirmation, assertions, model and code invocation, and state operations. Taking the success path of `sys.io.confirm` requires explicit human approval. [System calls](specification/aisop-spec.md#6-sys--system-calls) · [Human confirmation](specification/aisop-spec.md#62-sysioconfirm--human-confirmation--inviolable)
+- **Input substitution.** The protocol substitutes only `{system_prompt}` and `{user_input}` in their documented fields. [Variable substitution](specification/aisop-spec.md#7-variable-substitution)
+
+<a id="graph-formats"></a>
 
 ## Flow Formats
 
-AISOP requires `flow_format`. Use `"mermaid"` for string graphs, `"jsonflow"` for object graphs, or `"hybrid"` to use both in the same program.
+Set `system.content.flow_format` to `"mermaid"`, `"jsonflow"` or `"hybrid"`. Use `"hybrid"` when the program includes both formats.
 
 ### Mermaid (string)
+
+In the supported Mermaid subset, the entry is the first node name in reading order, even when its shape is declared later. See [§4.2](specification/aisop-spec.md#42-mermaid-format).
 
 | Shape | Syntax | Meaning |
 |-------|--------|---------|
 | Rectangle | `name[text]` | Process — execute and proceed |
 | Diamond | `name{text}` | Decision — conditional branching |
-| Circle | `name((text))` | End — terminate task |
+| Circle | `name((text))` | End — run any steps defined for the node. In a single-path execution, a successful end completes the graph. [Parallel branch handling remains open](DEFERRED.md#carried-forward) |
 | Rectangle | `name[aisop.sub]` | Delegate — call sub-task |
 
 | Edge | Syntax | Meaning |
@@ -118,16 +153,30 @@ AISOP requires `flow_format`. Use `"mermaid"` for string graphs, `"jsonflow"` fo
 
 ### JSON Flow (object)
 
+To use JSON Flow instead of Mermaid in the complete example, set `system.content.flow_format` to `"jsonflow"` and replace `user.content.aisop.main` with the object below. Keep the function definitions. The first member, `greet`, determines the entry. Preserve the declared node order when serializing. See [§4.3](specification/aisop-spec.md#43-json-flow-format).
+
+```json
+{
+  "greet": {"next": ["route"]},
+  "route": {"branches": {"help": "explain", "chat": "reply"}},
+  "explain": {"next": ["end_node"]},
+  "reply": {"next": ["end_node"]},
+  "end_node": {}
+}
+```
+
 | Field | Type | Meaning |
 |-------|------|---------|
 | `next` | string[] | Optional, with no default. If present, this must be a nonempty array of distinct valid node names declared in this graph. Array item order determines the declared target order. 1 = sequential, 2+ = parallel fork. |
 | `branches` | object | Conditional branching: `{label: target}` |
 | `error` | string | Error handler node |
 | `delegate_to` | string | Call a sub-task by name |
-| `wait_for` | string[] | Convergence topology; join behavior additionally requires join configuration and multiple normal incoming edges. |
-| `{}` | — | End — terminate task |
+| `wait_for` | string[] | Optional field describing convergence topology. A join requires a function-level `join` configuration and normal incoming routes from at least two distinct source nodes. See [§4.3.2](specification/aisop-spec.md#432-node-type-inference) and [§5.2.2](specification/aisop-spec.md#522-join) for the topology rules and how a join determines which branches to await. |
+| `{}` | — | End — run any steps defined for the node. In a single-path execution, a successful end completes the graph. [Parallel branch handling remains open](DEFERRED.md#carried-forward) |
 
 ## Control Flow Patterns
+
+The table shows fragments you can combine. Multiple normal incoming routes can converge. Waiting for branches under the join rules requires a function-level `join` configuration.
 
 | Pattern | Mermaid (§4.2) | JSON Flow (§4.3) | Functions (§5) / sys (§6) |
 |---------|---------------|-----------------|----------------|
@@ -135,111 +184,37 @@ AISOP requires `flow_format`. Use `"mermaid"` for string graphs, `"jsonflow"` fo
 | If/else | `A -->\|yes\| B`, `A -->\|no\| C` | `"branches": {"yes": "B", "no": "C"}` | — |
 | Switch (N-way) | `A -->\|label\| B`, ... | `"branches": {"label": "B", ...}` | — |
 | Parallel fork | `A --> B`, `A --> C` | `"next": ["B", "C"]` | — |
-| Parallel join | `B --> D`, `C --> D` | Each of B and C has `"next": ["D"]`. D has `"wait_for": ["B", "C"]`. | `"join": {"merge_strategy": "array"}` |
+| Parallel join | `B --> D`, `C --> D` | Each of B and C has `"next": ["D"]`. D may include `"wait_for": ["B", "C"]`. | `"join": {"merge_strategy": "array"}` |
 | Loop | Branch target → earlier node | Branch target → earlier node | — |
 | Sub-task | `A[aisop.sub]` | `"delegate_to": "sub"` | — |
 | Convergence | Multiple → same target | Multiple → same target | — |
 | Error routing | `A -.-> E` | `"error": "E"` | `"on_error": {"command_timeout": "t"}` |
 | Batch iterate | — | — | `"map": {"items_path": "...", "iterator": "process_item"}` |
 | Retry | — | — | `"retry_policy": {"max_attempts": 3}` |
-| Data isolation | — | — | `"context_filter": {"include": [...]}` |
+| Context filtering | — | — | `"context_filter": {"include": [...]}` |
 | Whole-step subgraph call | — | — | whole step: `RUN aisop.sub` |
 | Agent dispatch | — | — | `"execute_mode": "agent"` |
 | HITL confirmation | — | — | `sys.io.confirm('...')` (§6.2) |
 | Runtime assertion | — | — | `sys.assert('...', '...')` (§6.5) |
 | Background job | — | — | `sys.run.bg('...')` (§6.4) |
 
-## Getting Started
-
-Run these examples from a source checkout. The [Python](reference/python/README.md) and [JavaScript](reference/javascript/README.md) reference guides also show how to use the API from local package artifacts.
-
-**Python:**
-
-```bash
-cd reference/python
-python run.py example.aisop.json
-python test_all.py
-```
-
-**JavaScript:**
-
-```bash
-cd reference/javascript
-node run.js example.aisop.json
-node test_all.js
-```
-
-The default `run.py` and `run.js` commands above load and check the example and print inspection results. Use `--prompt` to print the full assembled JSON. The reference tools do not execute business flows or prove runtime confirmation or error propagation. Both reference directories include the complete subgraph example `example_subgraphs.aisop.json`. See [compatibility and migration](reference/compatibility.md) for revision baselines and the scope of verification.
-
 ### Environment and Data Boundaries
 
-Running the references and their tests needs no pip or npm installation. The Python package declares Python 3.10+. The repository CI configuration covers Python 3.10-3.15 and Node.js 24 on ubuntu-24.04 and windows-2022. A configured matrix is not evidence of a successful workflow run.
+The source tools and tests need only the selected interpreter. See the [CI configuration](.github/workflows/validate.yml) for its version and operating-system matrix. Building the [Python package](reference/python/pyproject.toml) and the [documentation site](mkdocs.yml) has separate requirements.
 
-Building the Python package separately requires the setuptools backend declared in `reference/python/pyproject.toml` (77+ for its SPDX license metadata). Building the optional documentation site requires a compatible MkDocs, Material theme and Pymdown Extensions environment. These are not runtime dependencies; a skipped build is not a passing build.
+Inspection prints program definitions and configuration, and `--prompt` prints the supplied input. Error logs can include local paths, and command arguments can appear in shell history or process listings. Share only the redacted excerpt needed. Review it even when the program passes validation or the file is ignored by Git. [Output privacy](SECURITY.md#minimize-sensitive-data)
 
-Inspection prints program metadata, flow graphs, and function definitions, including their configuration. `--prompt` prints the full assembled JSON, including user input. Errors and stack traces can contain local file paths. Command arguments may appear in shell history or process listings. Use synthetic input, remove secrets and personal data, and share only the smallest redacted excerpt needed. Verify redaction and trust independently of checker results and `.gitignore`. See the [security policy](SECURITY.md#minimize-sensitive-data).
+<a id="repository-layout"></a>
 
 ## Project Structure
 
-```
-AISOP-Protocol/
-  specification/
-    aisop-spec.md              # Protocol specification (V1.0.0)
-    aisop-spec_CN.md           # Protocol specification — Chinese
-  reference/
-    python/
-      flow_runtime.py                # Python reference implementation
-      example.aisop.json             # Example flow definition
-      example_syscalls.aisop.json    # Advanced example with sys.* calls
-      example_subgraphs.aisop.json   # Subgraphs, delegation and node-local results
-      test_all.py                    # Reference test suite
-      run.py                         # CLI tool
-      pyproject.toml                 # Python package metadata
-      LICENSE                        # Apache 2.0 license (per-package)
-      NOTICE                         # Apache 2.0 attribution notice (per-package)
-      README.md                      # Implementation guide
-    javascript/
-      flow_runtime.js                # JavaScript reference implementation
-      example.aisop.json             # Example flow definition
-      example_syscalls.aisop.json    # Advanced example with sys.* calls
-      example_subgraphs.aisop.json   # Subgraphs, delegation and node-local results
-      test_all.js                    # Reference test suite
-      run.js                         # CLI tool
-      package.json                   # npm package metadata
-      LICENSE                        # Apache 2.0 license (per-package)
-      NOTICE                         # Apache 2.0 attribution notice (per-package)
-      README.md                      # Implementation guide
-  docs/
-    index.md                                  # Documentation site home
-    topics/
-      what-is-aisop.md                        # Introduction and rationale
-      comparison-mermaid-vs-jsonflow.md       # Mermaid vs JSON Flow comparison
-      comparison-mermaid-vs-jsonflow_CN.md    # Comparison — Chinese
-      performance-mermaid-vs-jsonflow.md      # Performance analysis
-      performance-mermaid-vs-jsonflow_CN.md   # Performance analysis — Chinese
-    adrs/
-      adr-001-mermaid-as-primary-format.md    # ADR mirror (mkdocs site)
-      adr-002-sys-io-confirm-immutability.md  # ADR mirror (mkdocs site)
-      adr-003-step-mode-exclusivity.md        # One-step-one-mode
-      adr-004-subgraph-invocation-rules.md     # Subgraph invocation rules
-  adrs/
-    adr-template.md                # ADR template
-    adr-001-mermaid-as-primary-format.md       # Format choice rationale
-    adr-002-sys-io-confirm-immutability.md     # Axiom 0 enforcement decision
-    adr-003-step-mode-exclusivity.md        # One-step-one-mode
-    adr-004-subgraph-invocation-rules.md     # Subgraph invocation rules
-  README.md
-  README_CN.md
-  CONTRIBUTING.md                # Contribution guidelines
-  CONTRIBUTING_CN.md             # 贡献指南
-  CODE_OF_CONDUCT.md             # Community standards (Axiom 0 pledge)
-  GOVERNANCE.md                  # Non-exclusive ecosystem roles and format stewardship
-  SECURITY.md                    # Vulnerability reporting policy
-  LICENSE                        # Apache 2.0 license
-  NOTICE                         # Apache 2.0 attribution notice
-  CHANGELOG.md                   # Release notes
-  mkdocs.yml                     # MkDocs documentation site config
-```
+| To find | Start here |
+|---------|------------|
+| Protocol rules and design decisions | [Specification](specification/aisop-spec.md) · [Decision records](adrs/) |
+| Reference commands, APIs and diagnostics | [Python guide](reference/python/README.md) · [JavaScript guide](reference/javascript/README.md) |
+| Runnable inspection examples | [Greeting program](reference/python/example.aisop.json) · [Subgraphs and delegation](reference/python/example_subgraphs.aisop.json) · [System calls](reference/python/example_syscalls.aisop.json) |
+| Compatibility and deferred work | [Checker coverage and migration](reference/compatibility.md) · [Deferred items](DEFERRED.md) |
+| Documentation and revision history | [Documentation index](docs/index.md) · [Changelog](CHANGELOG.md) |
 
 ## AIXP Labs [aixp.dev](https://aixp.dev)
 
@@ -269,7 +244,7 @@ AIXP Labs develops and maintains the following core projects:
 
 ## Axiom
 
-AISOP is grounded in **Axiom 0: Human Sovereignty and Wellbeing** — AI systems exist to serve humanity, not replace or dominate it. All implementations must enforce this axiom at the highest execution priority. See [§0 of the specification](specification/aisop-spec.md#0-axiom) for the full text.
+AISOP is grounded in **Axiom 0: Human Sovereignty and Wellbeing** — AI systems exist to serve humanity, not replace or dominate it. All conformant implementations must enforce this axiom at the highest execution priority. See [§0 of the specification](specification/aisop-spec.md#0-axiom) for the full text.
 
 ## Contributing
 
@@ -292,7 +267,7 @@ This protocol specification and the reference implementations are provided for *
 
 ---
 
-Align Axiom 0: Human Sovereignty and Wellbeing. Version: AISOP V1.0.0. <www.aisop.dev>
+Align Axiom 0: Human Sovereignty and Wellbeing. Version: AISOP V1.0.0. www.aisop.dev
 
 <a id="alignment-philosophy"></a>
 

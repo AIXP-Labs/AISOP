@@ -223,6 +223,7 @@ def _mermaid_line(line):
 def _parse_mermaid(text, route_conflicts=None):
     nodes, types, labels, label_occurrences, lines, partial = {}, {}, {}, {}, {}, []
     first_targets = {} if route_conflicts is not None else None
+    next_targets = {}
     first_statement = True
     for number, raw in enumerate(re.split(r"\r\n|\n|\r", text), 1):
         line = raw.strip(_WS)
@@ -261,8 +262,20 @@ def _parse_mermaid(text, route_conflicts=None):
                         node["error"] = target
                     elif label is not None:
                         node.setdefault("branches", {})[label] = target
-                    elif target not in node.setdefault("next", []):
-                        node["next"].append(target)
+                    else:
+                        next_nodes = node.setdefault("next", [])
+                        # Keep short lists cheap; index longer lists once per source.
+                        if len(next_nodes) < 8:
+                            if target in next_nodes:
+                                continue
+                        else:
+                            targets = next_targets.get(source)
+                            if targets is None:
+                                targets = next_targets[source] = set(next_nodes)
+                            if target in targets:
+                                continue
+                            targets.add(target)
+                        next_nodes.append(target)
     return {"nodes": nodes, "node_types": types, "node_labels": labels}, lines, partial, label_occurrences
 
 
@@ -297,10 +310,10 @@ def list_graphs(data):
             for name, body in graphs.items()]
 
 
-def check(data, resolver=None, standalone=False):
-    """Check only visited structure, not an arbitrary object's entire payload."""
+def check(data, resolver=None, standalone=False, *, strict_sys_calls=False):
+    """Check visited structure, optionally requiring strict SYS step admission syntax."""
     try:
-        issues = _check_structure(data, resolver, standalone)
+        issues = _check_structure(data, resolver, standalone, strict_sys_calls is True)
         return sorted(issues, key=lambda x: (x["location"].encode("utf-8"), x["code"], x["severity"]))
     except ValueError as error:
         if getattr(error, "code", None) != "_AISOP_LOCATION_UNICODE":
@@ -309,9 +322,10 @@ def check(data, resolver=None, standalone=False):
                  "location": "/", "message": "Invalid Unicode in diagnostic key"}]
 
 
-def _check_structure(data, resolver=None, standalone=False):
+def _check_structure(data, resolver, standalone, strict_sys_calls):
     """Check structure and local calls only; never load or execute a target."""
     issues = []
+    node_config_warnings = []
 
     def issue(suffix, location, message, warning=False):
         severity = "WARNING" if warning else "ERROR"
@@ -338,6 +352,10 @@ def _check_structure(data, resolver=None, standalone=False):
         shape("/system/content/axiom_0", "Invalid foundation value")
     if meta.get("flow_format") not in ("mermaid", "jsonflow", "hybrid"):
         issue("FORMAT", "/system/content/flow_format", "Required graph format")
+    if issubclass(type(meta), dict):
+        for field, value in dict.items(meta):
+            if type(field) is str and field == "loading_mode" and not issubclass(type(value), str):
+                shape("/system/content/loading_mode", "Expected string field")
     if "params" in meta:
         if not isinstance(meta["params"], dict):
             issue("PARAMS", "/system/content/params", "Expected simple parameter type declarations")
@@ -376,6 +394,29 @@ def _check_structure(data, resolver=None, standalone=False):
             if key in RESERVED_KEYS:
                 if key in ("join", "map", "on_error") and not isinstance(value, dict):
                     shape(loc + "/" + key, "Expected configuration object")
+                elif key in ("retry_policy", "context_filter") and not issubclass(type(value), dict):
+                    shape(loc + "/" + key, "Expected configuration object")
+                elif key == "output_mapping" and not issubclass(type(value), str):
+                    shape(loc + "/" + key, "Expected string key")
+                elif key == "constraints" and not issubclass(type(value), (str, list)):
+                    shape(loc + "/" + key, "Expected string or array")
+                elif key in ("join", "context_filter") and issubclass(type(value), dict):
+                    for member, member_value in dict.items(value):
+                        if type(member) is not str:
+                            continue
+                        if key == "join" and member == "merge_strategy":
+                            valid = issubclass(type(member_value), str)
+                        elif key == "join" and member == "timeout_seconds":
+                            value_type = type(member_value)
+                            valid = issubclass(value_type, (int, float)) and value_type is not bool
+                        elif key == "context_filter" and member in ("include", "exclude"):
+                            valid = issubclass(type(member_value), list) and all(
+                                issubclass(type(item), str) for item in list.__iter__(member_value)
+                            )
+                        else:
+                            continue
+                        if not valid:
+                            shape(loc + "/" + key + "/" + member, "Expected listed member type")
                 elif key == "map":
                     iterator = value.get("iterator")
                     iterator_location = loc + "/map/iterator"
@@ -387,6 +428,35 @@ def _check_structure(data, resolver=None, standalone=False):
                             shape(iterator_location, "Iterator function is not declared")
                         else:
                             iterators[name] = iterator
+                    items_path = next(
+                        (member for member_name, member in dict.items(value)
+                         if type(member_name) is str and member_name == "items_path"),
+                        None,
+                    )
+                    if not issubclass(type(items_path), str):
+                        shape(loc + "/map/items_path", "Expected items_path string")
+                if key in ("map", "retry_policy") and issubclass(type(value), dict):
+                    declared = (
+                        {"concurrency": (int, float), "max_items": (int, float), "on_item_error": str}
+                        if key == "map" else
+                        {"max_attempts": (int, float), "backoff_factor": (int, float),
+                         "correction_prompt": str, "jitter": bool}
+                    )
+                    members = {name: item for name, item in dict.items(value)
+                               if type(name) is str and name in declared}
+                    for member, expected in declared.items():
+                        if member in members or member == "max_attempts":
+                            value_type = type(members.get(member))
+                            if not issubclass(value_type, expected) or (expected == (int, float) and value_type is bool):
+                                shape(loc + "/" + key + "/" + member, "Expected listed member type")
+                            elif key == "map" and member == "concurrency":
+                                compare = int.__gt__ if issubclass(value_type, int) else float.__gt__
+                                if compare(members[member], 10):
+                                    shape(loc + "/map/concurrency", "Expected concurrency not greater than 10")
+                if key == "context_filter" and issubclass(type(value), dict):
+                    filter_keys = {member for member in dict.keys(value) if type(member) is str}
+                    if {"include", "exclude"} <= filter_keys:
+                        shape(loc + "/context_filter", "context_filter cannot contain both include and exclude")
                 if key == "execute_mode" and value not in ("inline", "agent"):
                     issue("EXECUTE_MODE", loc + "/" + key, "Expected inline or agent")
                 continue
@@ -404,14 +474,20 @@ def _check_structure(data, resolver=None, standalone=False):
                 continue
             step_location = loc + "/" + _pointer(key)
             bad_run = _bad_call(value)
-            if bad_run:
+            timeout_slots = [] if strict_sys_calls else None
+            unknown_name, bad_syntax = _sys_call_errors(value, strict_sys_calls, timeout_slots)
+            if bad_run and not bad_syntax:
                 issue("CALL_SYNTAX", step_location, "Expected one whole RUN step")
-            unknown_name, bad_syntax = _sys_call_errors(value)
             if unknown_name:
                 issues.append({"severity": "ERROR", "code": "AISOP_E_SYS_CALL_UNKNOWN",
                                "location": step_location, "message": "Unknown AISOP system call name"})
             if bad_syntax:
                 issue("CALL_SYNTAX", step_location, "Expected one whole sys call with valid syntax")
+            elif not bad_run and timeout_slots:
+                timeout_error = _confirm_timeout_value_error(timeout_slots)
+                if timeout_error:
+                    issues.append({"severity": "ERROR", "code": "AISOP_E_SYS_CONFIRM_TIMEOUT_VALUE",
+                                   "location": step_location, "message": timeout_error})
 
     details, partial_any, reuse = {}, False, {}
     for graph, body in graphs.items():
@@ -453,13 +529,29 @@ def _check_structure(data, resolver=None, standalone=False):
             if not isinstance(node, dict):
                 shape(nl, "Expected node object")
                 continue
+            if actual == "jsonflow" and "execute_mode" in node:
+                issue("NODE_EXECUTE_MODE", nl + "/execute_mode", "execute_mode belongs in the function definition", True)
+            if actual == "jsonflow":
+                for key in dict.keys(node):
+                    if type(key) is str and key != "execute_mode" and key in RESERVED_KEYS:
+                        node_config_warnings.append((nl + "/" + key, key))
+            first_role = None
+            warned_role = False
             for label_line, label, kind, raw_label in label_occurrences.get(name, ()):
                 label_loc = loc + "/line/" + str(label_line) + "/node/" + _pointer(name)
                 if label.startswith("RUN "):
                     issue("CALL_SYNTAX", label_loc, "RUN belongs in a function step, not a node label")
+                    continue
                 if (kind == "process"
                         and _unquote(raw_label.strip(_WS + _BAD_WS)).strip(_WS + _BAD_WS).startswith("aisop.")):
                     issue("CALL_SYNTAX", label_loc, "Delegate label requires exactly aisop.<name>")
+                    continue
+                role = (kind, label if kind == "delegate" else None)
+                if first_role is None:
+                    first_role = role
+                elif not warned_role and role != first_role:
+                    issue("ROLE_CONFLICT", label_loc, "Mermaid node declarations give different roles or delegate targets", True)
+                    warned_role = True
             end = types.get(name) == "end" if isinstance(body, str) else not node
             end_known = (name in types or bool(node)) if isinstance(body, str) else (
                 not node or any(key in node for key in ("next", "branches", "error", "delegate_to", "wait_for")))
@@ -508,6 +600,19 @@ def _check_structure(data, resolver=None, standalone=False):
                 elif normal:
                     incoming[target].add(name)
         details[graph] += (incoming,)
+
+    graph_nodes = {name for info in details.values() if info is not None for name in info[0]}
+    for name, function in functions.items():
+        if name in graph_nodes or not issubclass(type(function), dict):
+            continue
+        on_error = next((value for member, value in dict.items(function)
+                         if type(member) is str and member == "on_error"), None)
+        if not issubclass(type(on_error), dict):
+            continue
+        for error_type, target in dict.items(on_error):
+            if type(error_type) is str and error_type in _DECLARED_ON_ERROR and not issubclass(type(target), str):
+                shape("/user/content/functions/" + _pointer(name) + "/on_error/" + _pointer(error_type),
+                      "Expected target name")
 
     edges = {name: set() for name in graphs}
     inbound = set()
@@ -588,6 +693,9 @@ def _check_structure(data, resolver=None, standalone=False):
                       "Shared node roles cannot be established", True)
     if not issues:
         _warn_proven_bindings(meta, user, issue)
+    # New placement warnings must not suppress the optional binding proof.
+    for location, key in node_config_warnings:
+        issue("NODE_RESERVED_KEY", location, f"{key} belongs in the function definition", True)
     return issues
 
 
@@ -700,8 +808,8 @@ def _unique_json_object(pairs):
     return result
 
 
-def load(path: str) -> list:
-    """Strict original-file input, then ordinary AISOP structural validation."""
+def load(path: str, *, strict_sys_calls=False) -> list:
+    """Load the original file and validate before returning it to the caller."""
     raw = Path(path).read_bytes()  # Keep native file IO errors outside input mapping.
     try:
         text = raw.decode("utf-8-sig")
@@ -710,13 +818,14 @@ def load(path: str) -> list:
     except (UnicodeError, ValueError, OverflowError, RecursionError):
         _reject("AISOP_E_JSON_INPUT")
     _fresh_json_tree(data)
-    validate(data)
+    validate(data, strict_sys_calls=strict_sys_calls)
     return data
 
 
-def validate(data: list) -> None:
-    """Preserve the original API: warnings do not raise ValueError."""
-    errors = [item for item in check(data) if item["severity"] == "ERROR"]
+def validate(data: list, *, strict_sys_calls=False) -> None:
+    """Raise on the first error, including SYS syntax errors in strict mode."""
+    diagnostics = check(data, strict_sys_calls=strict_sys_calls)
+    errors = [item for item in diagnostics if item["severity"] == "ERROR"]
     if errors:
         raise ValueError(errors[0]["code"] + " at " + errors[0]["location"] + ": " + errors[0]["message"])
 
@@ -1186,6 +1295,11 @@ SYS_ERROR_TYPES = frozenset([
 ])
 
 
+_DECLARED_ON_ERROR = SYS_ERROR_TYPES | frozenset((
+    "default", "subgraph_not_found", "output_mapping_error", "join_merge_conflict",
+))
+
+
 def _sys_name_kind(char):
     code = ord(char)
     if code < 128:
@@ -1255,7 +1369,106 @@ def _sys_argument_end(source, opening):
     return None, False, unquoted_separator
 
 
-def _sys_call_errors(step):
+_SYS_ARG_WORD = re.compile(r"[A-Za-z0-9_.+-]+")
+_SYS_ARG_NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+
+
+def _sys_argument_slot_valid(tokens, slot_name, seen_names):
+    if len(tokens) == 3 and tokens[:2] == ["name", "="] and tokens[2] in ("name", "value"):
+        if slot_name in seen_names:
+            return False
+        seen_names.add(slot_name)
+        return True
+    # Leave forms outside the admitted argument subset to the caller's contract.
+    if "other" in tokens:
+        return True
+    pos = count = 0
+    while pos < len(tokens):
+        if tokens[pos] == "=":
+            return True
+        if tokens[pos] == "name" and tokens[pos + 1:pos + 2] == ["="]:
+            pos += 2
+            if pos == len(tokens):
+                return False
+            if tokens[pos] == "=":
+                return True
+        pos += 1
+        count += 1
+    return count <= 1
+
+
+def _sys_argument_slots_valid(source, opening, closing, timeout_slots=None):
+    # The earlier scan already proved balanced delimiters and valid strings.
+    tokens = []
+    slot_name = None
+    timeout_word = None
+    seen_names = set()
+
+    def finish_slot():
+        if not _sys_argument_slot_valid(tokens, slot_name, seen_names):
+            return False
+        if timeout_slots is not None and slot_name == "timeout" and tokens[:2] == ["name", "="]:
+            complete = len(tokens) == 3 and tokens[2] in ("name", "value")
+            # An empty marker is a known string/container literal. None marks an opaque slot.
+            timeout_slots.append((timeout_word or "") if complete else None)
+        return True
+
+    depth, pos = 0, opening + 1
+    while pos < closing:
+        char = source[pos]
+        if char in "'\"":
+            _, pos = _expression_string(source, pos)
+            if depth == 0:
+                tokens.append("value")
+            continue
+        if char in "([{":
+            if depth == 0:
+                tokens.append("other" if char == "(" else "value")
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        elif depth == 0 and char not in " \t\r\n":
+            if char == ",":
+                if not tokens or not finish_slot():
+                    return False
+                tokens.clear()
+                slot_name = None
+                timeout_word = None
+            elif char == "=":
+                tokens.append("=")
+            else:
+                word = _SYS_ARG_WORD.match(source, pos, closing)
+                if word:
+                    atom = word.group()
+                    if timeout_slots is not None and slot_name == "timeout" and tokens == ["name", "="]:
+                        timeout_word = atom
+                    if IDENTIFIER.fullmatch(atom):
+                        if not tokens:
+                            slot_name = atom
+                        tokens.append("name")
+                    elif _SYS_ARG_NUMBER.fullmatch(atom):
+                        tokens.append("value")
+                    else:
+                        tokens.append("other")
+                    pos = word.end()
+                    continue
+                tokens.append("other")
+        pos += 1
+    return finish_slot()
+
+
+def _confirm_timeout_value_error(slots):
+    if len(slots) != 1 or slots[0] is None:
+        return None
+    word = slots[0]
+    if word in ("", "true", "false", "null"):
+        return "Expected a numeric sys.io.confirm timeout"
+    if _SYS_ARG_NUMBER.fullmatch(word) and not 0 < float(word) <= _MAX_NUMBER:
+        return "Expected a finite sys.io.confirm timeout in seconds with 0 < timeout <= 9007199254740991"
+    return None
+
+
+def _sys_call_errors(step, strict, timeout_slots=None):
     trimmed = step.strip(_WS)
     source = trimmed.strip(_WS + _BAD_WS)
     name_end = _sys_name_end(source)
@@ -1264,21 +1477,26 @@ def _sys_call_errors(step):
     opening = name_end
     while opening < len(source) and source[opening] in _WS + _BAD_WS + _SYS_JOIN_CONTROLS:
         opening += 1
-    if opening == len(source) or source[opening] != "(":
-        return False, False
-
     name = source[:name_end]
+    registered = name in VALID_SYS_CALLS
+    if opening == len(source) or source[opening] != "(":
+        return False, registered
+
     malformed_name = opening != name_end or any(char in name for char in _SYS_JOIN_CONTROLS)
     leading_bad = not trimmed.startswith("sys.")
     bad_syntax = source != trimmed or malformed_name
     if leading_bad or malformed_name:
         return False, bad_syntax
-    if name not in VALID_SYS_CALLS:
+    if not registered:
         return True, bad_syntax
 
-    closing, invalid_string, _ = _sys_argument_end(source, opening)
+    closing, _, unquoted_separator = _sys_argument_end(source, opening)
     if closing is None:
-        return False, bad_syntax or invalid_string
+        return False, True
+    if strict:
+        slots = timeout_slots if name == "sys.io.confirm" else None
+        if unquoted_separator or not _sys_argument_slots_valid(source, opening, closing, slots):
+            return False, True
     tail = source[closing + 1:]
     if tail == ")":
         return False, True
@@ -1287,11 +1505,16 @@ def _sys_call_errors(step):
     gap_chars = _WS + _BAD_WS
     arrow = tail.lstrip(gap_chars)
     if not arrow.startswith("->"):
-        return False, bad_syntax
+        return False, True
     remaining = arrow[2:]
     receiver = remaining.lstrip(gap_chars)
     gaps = tail[:len(tail) - len(arrow)] + remaining[:len(remaining) - len(receiver)]
-    return False, bad_syntax or any(char not in " \t" for char in gaps)
+    bad_gap = any(char not in " \t" for char in gaps)
+    missing_receiver = not receiver or any(char in _WS for char in receiver)
+    bad_receiver = strict and (
+        not IDENTIFIER.fullmatch(receiver) or receiver in ("null", "true", "false")
+    )
+    return False, bad_syntax or bad_gap or missing_receiver or bad_receiver
 
 
 def classify_step(step_text: str) -> str:

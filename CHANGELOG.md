@@ -1,6 +1,27 @@
 # Changelog
 
-Version and revision identify different things. The entries below describe dated protocol revisions under V1.0.0. For an authorized publication, identify its immutable source revision and artifact digests in the release record, and link the relevant [compatibility and migration notes](reference/compatibility.md). Those notes distinguish verified static behavior from earlier-host execution that remains unverified.
+Version and revision identify different things. The entries below describe dated protocol revisions under V1.0.0. For an authorized publication, identify its immutable source revision and artifact digests in the release record, and link the relevant [compatibility and migration notes](reference/compatibility.md). Those notes distinguish static results, observed behavior in tested executors, and checks still required for an intended executor.
+
+## V1.0.0 — 2026-12-09 Revision
+
+### Changes
+
+- Clarify the fixed entry instruction, mixed-format declaration, first-node selection, loading and first use, and whitespace at syntax boundaries in both specifications.
+- Define success and failure routing for Mermaid and JSON Flow paths. Clarify join membership, result order and fallback when the producing fork cannot be identified. The JSON Flow `wait_for` field describes topology. See [path completion and join compatibility](reference/compatibility.md#join-results-and-path-compatibility) and [Mermaid end-node behavior](reference/compatibility.md#mermaid-circular-end-successor-compatibility).
+- Resolve map collections on each attempt and clarify iterator-local retry, error handling and output mapping. Specify retry backoff with jitter and the failure route when a required delay is invalid or cannot be scheduled. Stored mapped results replace the existing value as a whole. See [iterator policies](reference/compatibility.md#map-iterator-policy-compatibility) and [retry and mapped outputs](reference/compatibility.md#retry-and-mapped-output-compatibility).
+- Specify confirmation option handling, timeout binding and deadlines. A protected operation requires explicit human approval, with fresh approval for a new confirmation after failure or retry. Define exact typed matching for `sys.io.select`, including repeated options and lists with no valid submission. See [confirmation runtime](reference/compatibility.md#confirmation-runtime-compatibility) and [selection options](reference/compatibility.md#selection-option-compatibility).
+- Clarify command and background-process completion, including deadline equality, and define when state reads, writes, saves and restores allow execution to proceed. The background-process rules apply to hosts with the supported same-node, handle-filtered wait. See [command deadlines](reference/compatibility.md#command-deadline-equality), [matched process completion](reference/compatibility.md#matched-process-completion-deadline-compatibility) and [checkpoint restoration](reference/compatibility.md#checkpoint-restoration-compatibility).
+- Align Python and JavaScript diagnostics for malformed registered calls and invalid function configuration. Add optional strict SYS checks for result receivers, argument syntax, duplicate named arguments and confirmation timeout literals. Warn about conflicting Mermaid roles and reserved function keys on JSON Flow nodes. Speed up Mermaid edge deduplication while retaining first-occurrence order, and fix JavaScript graph rendering and test exit status.
+- Update the bilingual README, examples and architectural decisions. Restore the AIXP project table, add copyable quick-start commands and clarify prompt-output privacy and private vulnerability reporting. Extend local ignore rules for credentials and record [deferred protocol items](DEFERRED.md).
+
+### Migration
+
+- Use complete registered calls and follow the declared function types and limits. Give `context_filter` either `include` or `exclude`, and put reserved function keys on the function. Put `--strict-sys-calls` first when opting in. See [static comparisons and migration](reference/compatibility.md#december-static-reference-checks), [whole-call admission](reference/compatibility.md#registered-whole-call-admission) and [strict SYS checks](reference/compatibility.md#optional-strict-sys-call-checks).
+- Review existing flows that rely on an end node's outgoing edges, a join's waiting set, or timeout and state-call outcomes. The [compatibility notes](reference/compatibility.md) record the per-change baselines, affected host behavior and migration. For the default whole-call check, both references still accepted the same 59 of 237 known programs against the recorded baseline.
+
+### Known Limitations
+
+- Static checks and controlled traces cover the cases identified in the [compatibility notes](reference/compatibility.md#scope-of-the-december-comparisons). Runtime compatibility with earlier hosts is unverified beyond the tested builds and cases listed there. This is a [dated revision](GOVERNANCE.md#dated-revisions) of V1.0.0.
 
 ## V1.0.0 — 2026-11-21 Revision
 

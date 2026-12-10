@@ -770,9 +770,9 @@ def test_sys_call_extra_closing_parenthesis():
         ("sys.llm.json('Extract', schema={items:['a)','b']}) -> result", None, "'Extract', schema={items:['a)','b']}", "result"),
         ("sys.io.input('Label)')\t->\tanswer", None, "'Label)'", "answer"),
         ("sys.not_registered('Label'))", unknown, "'Label')", None),
-        ("sys.io.input('Label') )", None, "'Label')", None),
-        ("sys.io.input('Label')))", None, "'Label'))", None),
-        ("sys.io.input('Label')) -> answer", None, "'Label')", "answer"),
+        ("sys.io.input('Label') )", syntax, "'Label')", None),
+        ("sys.io.input('Label')))", syntax, "'Label'))", None),
+        ("sys.io.input('Label')) -> answer", syntax, "'Label')", "answer"),
         ("sys.io.input('Label') -> answer))", None, "'Label') -> answer)", None),
         ("sys.io.input('Label'))\u0085", syntax, None, None),
     ]
@@ -844,7 +844,7 @@ def test_system_call_candidate_diagnostics():
         ("sys.io.notify({'nested': [' ->\u00a0result', ')']})\u00a0-> result", [syntax]),
         ("sys.io.notify({'nested': [' ->\u00a0result', ')']})->result", []),
         ("sys.io.notify('Ready') -> café", []),
-        ("sys.io.notify('Ready') ->", []),
+        ("sys.io.notify('Ready') ->", [syntax]),
         ("sys.io.notify \t('Ready')", [syntax]),
         ("sys.io.not\u200cify('Ready')", [syntax]),
         ("sys.io.notify\u200d('Ready')", [syntax]),
@@ -863,10 +863,12 @@ def test_system_call_candidate_diagnostics():
                  "\U00010400", "\U00011f04", "ｎｏｔｉｆｙ"):
         functions[node]["step1"] = f"sys.io.{name}('Ready')"
         assert [item["code"] for item in check(program) if item["severity"] == "ERROR"] == [unknown], name
-    for name in ("\u0301notify", "_\u0301notify", "notify\u20dd", "name\u2163",
+    for name in ("\u0301notify", "_\u0301notify", "name\u2163",
                  "name\U0002ebf0", "name\u1c89", "name😀"):
         functions[node]["step1"] = f"sys.io.{name}('Ready')"
         assert not any(item["severity"] == "ERROR" for item in check(program)), name
+    functions[node]["step1"] = "sys.io.notify\u20dd('Ready')"
+    assert [item["code"] for item in check(program) if item["severity"] == "ERROR"] == [syntax]
     assert parse_sys_call('sys.io.notify("line\u2028break")')["args"] == '"line\u2028break"'
     assert parse_sys_call(r'sys.io.notify("bad\q")') is None
     assert parse_sys_call("sys.io.notify('Ready') -> café")["store"] == "café"
@@ -946,8 +948,8 @@ SUBGRAPH_CASES_TEXT = r'''[
 {"id":"active_join_suppresses","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"subgraph_test","name":"Subgraph Test","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"A":{"next":["sync"]},"B":{"next":["sync"]},"sync":{}}},"functions":{"sync":{"step1":"RUN aisop.missing","join":{}}}}}],"standalone":true,"expected":[{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_TARGET","location":"/user/content/aisop/main/sync/functions/step1"}]},
 {"id":"inactive_join_keeps_call","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"subgraph_test","name":"Subgraph Test","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"A":{"next":["sync"]},"sync":{}}},"functions":{"sync":{"step1":"RUN aisop.missing","join":{}}}}}],"standalone":true,"expected":[{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_TARGET","location":"/user/content/aisop/main/sync/functions/step1"}]},
 {"id":"map_suppresses","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"subgraph_test","name":"Subgraph Test","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{}}},"functions":{"start":{"step1":"RUN aisop.missing","map":{"items_path":"items","iterator":"work"}},"work":{"step1":"Read the item"}}}}],"standalone":true,"expected":[{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_TARGET","location":"/user/content/aisop/main/start/functions/step1"}]},
-{"id":"suppressed_syntax_still_checked","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"subgraph_test","name":"Subgraph Test","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{}}},"functions":{"start":{"step1":"RUN aisop.missing trailing","map":{"iterator":"work"}},"work":{"step1":"Read"}}}}],"standalone":true,"expected":[{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_CALL_SYNTAX","location":"/user/content/functions/start/step1"}]},
-{"id":"delegate_map_conflict","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"subgraph_test","name":"Subgraph Test","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"delegate_to":"helper"}},"helper":{"done":{}}},"functions":{"start":{"map":{"iterator":"work"}},"work":{"step1":"Read"}}}}],"standalone":true,"expected":[{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_CONFLICT","location":"/user/content/aisop/main/start"}]},
+{"id":"suppressed_syntax_still_checked","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"subgraph_test","name":"Subgraph Test","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{}}},"functions":{"start":{"step1":"RUN aisop.missing trailing","map":{"items_path":"items","iterator":"work"}},"work":{"step1":"Read"}}}}],"standalone":true,"expected":[{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_CALL_SYNTAX","location":"/user/content/functions/start/step1"}]},
+{"id":"delegate_map_conflict","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"subgraph_test","name":"Subgraph Test","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"delegate_to":"helper"}},"helper":{"done":{}}},"functions":{"start":{"map":{"items_path":"items","iterator":"work"}},"work":{"step1":"Read"}}}}],"standalone":true,"expected":[{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_CONFLICT","location":"/user/content/aisop/main/start"}]},
 {"id":"shared_error_target_local","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"subgraph_test","name":"Subgraph Test","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"mstart":{"next":["same"]},"same":{},"recover":{}},"helper":{"same":{},"hend":{}}},"functions":{"mstart":{"step1":"RUN aisop.helper"},"same":{"on_error":{"default":"recover"}}}}}],"standalone":true,"expected":[{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_LOCAL_EDGE","location":"/user/content/aisop/helper/same/functions/on_error/default"}]},
 {"id":"self_call_cycle","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"subgraph_test","name":"Subgraph Test","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"delegate_to":"helper"}},"helper":{"hn":{}}},"functions":{"hn":{"step1":"RUN aisop.helper"}}}}],"standalone":true,"expected":[{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_CYCLE","location":"/user/content/aisop/helper/calls/helper"}]},
 {"id":"mutual_call_cycle","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"subgraph_test","name":"Subgraph Test","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"delegate_to":"alpha"}},"alpha":{"a":{}},"beta":{"b":{}}},"functions":{"a":{"step1":"RUN aisop.beta"},"b":{"step1":"RUN aisop.alpha"}}}}],"standalone":true,"expected":[{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_CYCLE","location":"/user/content/aisop/alpha/calls/beta"},{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_CYCLE","location":"/user/content/aisop/beta/calls/alpha"}]},
@@ -1332,6 +1334,52 @@ def test_diagnostic_order():
     ], "S3"
     assert_error(lambda: validate(s3), bmp_key)
     print("  [PASS] diagnostic order: S1/S2/S3 and S1 load")
+
+
+
+ROLE_WARNING_CASES_TEXT = r'''[
+{"id":"first_conflict","lines":["start[Work] --> done((End))","start{Choice}","start((Later))"],"warning":3,"node":{"name":"start","type":"end","next":["done"]},"expected":[["WARNING","AISOP_W_SUBGRAPH_ROLE_CONFLICT","/user/content/aisop/main/line/3/node/start","Mermaid node declarations give different roles or delegate targets"]]},
+{"id":"same_role","lines":["start[Work] --> done((End))","start[Second label]","start"],"node":{"name":"start","type":"process","next":["done"]},"expected":[]},
+{"id":"mixed_delegate","lines":["start[aisop.other] --> done((End))","start[Local]"],"graphs":{"other":"graph TD\nother_done((End))"},"warning":3,"node":{"name":"start","type":"process","next":["done"],"delegate_to":"other"},"expected":[["WARNING","AISOP_W_SUBGRAPH_ROLE_CONFLICT","/user/content/aisop/main/line/3/node/start","Mermaid node declarations give different roles or delegate targets"]]},
+{"id":"delegate_target","lines":["start[aisop.first]","start[aisop.other]"],"graphs":{"first":"graph TD\nfirst_done((End))","other":"graph TD\nother_done((End))"},"warning":3,"node":{"name":"start","type":"delegate","delegate_to":"other"},"expected":[["WARNING","AISOP_W_SUBGRAPH_UNUSED","/user/content/aisop/first","No valid local incoming call"],["WARNING","AISOP_W_SUBGRAPH_ROLE_CONFLICT","/user/content/aisop/main/line/3/node/start","Mermaid node declarations give different roles or delegate targets"]]},
+{"id":"same_delegate","lines":["start[aisop.other]","start[aisop.other]"],"graphs":{"other":"graph TD\nother_done((End))"},"node":{"name":"start","type":"delegate","delegate_to":"other"},"expected":[]},
+{"id":"skip_run_label","lines":["start[RUN aisop.other]","start{Choice}"],"error":2,"node":{"name":"start","type":"decision"},"expected":[["ERROR","AISOP_E_SUBGRAPH_CALL_SYNTAX","/user/content/aisop/main/line/2/node/start","RUN belongs in a function step, not a node label"]]},
+{"id":"skip_invalid_delegate","lines":["start[aisop.other()]","start{Choice}"],"error":2,"node":{"name":"start","type":"decision"},"expected":[["ERROR","AISOP_E_SUBGRAPH_CALL_SYNTAX","/user/content/aisop/main/line/2/node/start","Delegate label requires exactly aisop.<name>"]]},
+{"id":"partial_and_conflict","lines":["start[Work] --> done((End))","start[unfinished","start{Choice}"],"warning":4,"partial":3,"node":{"name":"start","type":"decision","next":["done"]},"expected":[["WARNING","AISOP_W_SUBGRAPH_PARSE_PARTIAL","/user/content/aisop/main/line/3","Unsupported Mermaid line"],["WARNING","AISOP_W_SUBGRAPH_ROLE_CONFLICT","/user/content/aisop/main/line/4/node/start","Mermaid node declarations give different roles or delegate targets"]]},
+{"id":"other_graph","lines":["start[Work]","start"],"graphs":{"other":"graph TD\nstart{Choice}"},"node":{"name":"start","type":"process"},"expected":[["WARNING","AISOP_W_SUBGRAPH_UNUSED","/user/content/aisop/other","No valid local incoming call"]]}
+]'''
+
+
+def test_mermaid_role_warning():
+    from flow_runtime import check
+
+    cases = json.loads(ROLE_WARNING_CASES_TEXT)
+    for case in cases:
+        data = [
+            {"role": "system", "content": {
+                "protocol": "AISOP V1.0.0", "axiom_0": "Human_Sovereignty_and_Wellbeing",
+                "id": "role_cases", "name": "Role cases", "version": "1.0.0", "flow_format": "mermaid",
+            }},
+            {"role": "user", "content": {
+                "instruction": "RUN aisop.main",
+                "aisop": {"main": "\n".join(["graph TD", *case["lines"]]), **case.get("graphs", {})},
+                "functions": {},
+            }},
+        ]
+        view = next(node for node in list_nodes(data) if node["name"] == "start")
+        assert view == case["node"], (case["id"], view)
+        for strict in (False, True):
+            diagnostics = [[issue[key] for key in ("severity", "code", "location", "message")]
+                           for issue in check(data, strict_sys_calls=strict)]
+            assert diagnostics == case["expected"], (case["id"], strict, diagnostics)
+            if not case.get("error"):
+                validate(data, strict_sys_calls=strict)
+                with tempfile.TemporaryDirectory() as directory:
+                    filename = os.path.join(directory, "roles.aisop.json")
+                    with open(filename, "w", encoding="utf-8") as stream:
+                        json.dump(data, stream)
+                    assert load(filename, strict_sys_calls=strict) == data
+    print(f"  [PASS] Mermaid role warnings: {len(cases)} paired cases")
 
 
 def test_mermaid_route_conflicts():
@@ -2017,9 +2065,38 @@ def test_stage3_static_contract():
         {"output_mapping": "result", "step1": "Produce a business result"},
         {"output_mapping": "result", "execute_mode": "agent"},
         {"output_mapping": "result", "context_filter": {"include": ["dynamic.path"]}},
-        {"output_mapping": "result", "context_filter": {"include": ["a"], "exclude": ["b"]}},
+        {"context_filter": {}},
+        {"context_filter": {"include": []}},
+        {"context_filter": {"exclude": []}},
     ):
         assert check(program(function)) == [], function
+
+    filter_error = {
+        "severity": "ERROR", "code": "AISOP_E_SUBGRAPH_SHAPE",
+        "location": prefix + "/context_filter",
+        "message": "context_filter cannot contain both include and exclude",
+    }
+    for options in (
+        {"include": ["a"], "exclude": ["b"]},
+        {"exclude": [], "include": []},
+    ):
+        invalid_filter = program({"output_mapping": "result", "context_filter": options})
+        assert check(invalid_filter) == [filter_error]
+        assert check(invalid_filter, strict_sys_calls=True) == [filter_error]
+
+    unreferenced = program({})
+    unreferenced[1]["content"]["functions"]["unused"] = {
+        "context_filter": {"include": [], "exclude": []},
+        "step1": 42,
+    }
+    assert check(unreferenced) == [
+        {**filter_error, "location": "/user/content/functions/unused/context_filter"},
+        {
+            "severity": "ERROR", "code": "AISOP_E_SUBGRAPH_STEP_VALUE",
+            "location": "/user/content/functions/unused/step1",
+            "message": "Expected a nonempty string step",
+        },
+    ]
 
     mapped = program({"output_mapping": "result", "map": {"items_path": "state.items", "iterator": "item"}})
     mapped[1]["content"]["functions"]["item"] = {"step1": "Process the current item"}
@@ -2079,6 +2156,363 @@ def test_stage3_static_contract():
     print("  [PASS] stage three: provable binding warnings and sys-only error set")
 
 
+def reserved_node_warning(graph, node, key):
+    return {
+        "severity": "WARNING", "code": "AISOP_W_SUBGRAPH_NODE_RESERVED_KEY",
+        "location": f"/user/content/aisop/{graph}/{node}/{key}",
+        "message": f"{key} belongs in the function definition",
+    }
+
+
+def test_function_outer_config_shapes():
+    from copy import deepcopy
+    from pathlib import Path
+    from flow_runtime import check
+
+    def program(function):
+        fixture = deepcopy(SUBGRAPH_CASES[0]["data"])
+        fixture[1]["content"]["aisop"] = {"main": {"start": {}}}
+        fixture[1]["content"]["functions"] = {"start": function}
+        return fixture
+
+    def diagnostic(field, message, *, function="start", code="SHAPE"):
+        return {
+            "severity": "ERROR",
+            "code": "AISOP_E_SUBGRAPH_" + code,
+            "location": f"/user/content/functions/{function}/{field}",
+            "message": message,
+        }
+
+    messages = {
+        "output_mapping": "Expected string key",
+        "constraints": "Expected string or array",
+        "retry_policy": "Expected configuration object",
+        "context_filter": "Expected configuration object",
+    }
+    cases = [
+        (program({}), []),
+        (program({"constraints": "Preserve the original"}), []),
+        (program({
+            "output_mapping": "result",
+            "constraints": [False],
+            "retry_policy": {"max_attempts": 1, "extra": "host determines"},
+            "context_filter": {"include": []},
+            "step1": "Produce an explicit result",
+        }), []),
+    ]
+    invalid_values = {
+        "output_mapping": (None, 42),
+        "constraints": (None, {}),
+        "retry_policy": (None, []),
+        "context_filter": (None, ["include", "exclude"]),
+    }
+    for field, values in invalid_values.items():
+        for value in values:
+            cases.append((program({field: value}), [diagnostic(field, messages[field])]))
+
+    wrong_outer_types = {
+        "output_mapping": False, "constraints": 42, "retry_policy": [], "context_filter": "all",
+    }
+    unused = program({"join": None})
+    unused[1]["content"]["functions"]["unused"] = {**wrong_outer_types, "step1": False}
+    cases.append((unused, [
+        diagnostic("join", "Expected configuration object"),
+        *(
+            diagnostic(field, messages[field], function="unused")
+            for field in ("constraints", "context_filter", "output_mapping", "retry_policy")
+        ),
+        diagnostic("step1", "Expected a nonempty string step", function="unused", code="STEP_VALUE"),
+    ]))
+    unused_valid = program({})
+    unused_valid[1]["content"]["functions"]["unused"] = {"constraints": [], "context_filter": {}}
+    cases.append((unused_valid, []))
+
+    filter_and_retry = program({"context_filter": {"include": [], "exclude": []}, "retry_policy": None})
+    cases.append((filter_and_retry, [
+        diagnostic("context_filter", "context_filter cannot contain both include and exclude"),
+        diagnostic("retry_policy", messages["retry_policy"]),
+    ]))
+
+    node_only = program({})
+    node_only[1]["content"]["aisop"]["main"]["start"].update(wrong_outer_types)
+    cases.append((node_only, [reserved_node_warning("main", "start", key) for key in sorted(wrong_outer_types)]))
+
+    hybrid = deepcopy(MIXED_FLOW)
+    hybrid[1]["content"]["aisop"]["sub"]["check"].update(wrong_outer_types)
+    cases.append((hybrid, [reserved_node_warning("sub", "check", key) for key in sorted(wrong_outer_types)]))
+
+    with tempfile.TemporaryDirectory(prefix="aisop-outer-shapes-") as directory:
+        file = Path(directory) / "case.aisop.json"
+        for fixture, expected in cases:
+            file.write_text(json.dumps(fixture), encoding="utf-8")
+            for strict in (False, True):
+                assert check(fixture, strict_sys_calls=strict) == expected, fixture
+                issue = next((item for item in expected if item["severity"] == "ERROR"), None)
+                if issue is None:
+                    assert validate(fixture, strict_sys_calls=strict) is None
+                    assert load(str(file), strict_sys_calls=strict) == fixture
+                    continue
+                first_error = f"{issue['code']} at {issue['location']}: {issue['message']}"
+                for action in (
+                    lambda: validate(fixture, strict_sys_calls=strict),
+                    lambda: load(str(file), strict_sys_calls=strict),
+                ):
+                    try:
+                        action()
+                    except ValueError as exc:
+                        assert str(exc) == first_error
+                    else:
+                        raise AssertionError(f"Expected {first_error}")
+    print("  [PASS] function configuration outer types and diagnostic order")
+
+
+def test_unplaced_declared_error_handler_types():
+    from copy import deepcopy
+    from pathlib import Path
+    from flow_runtime import check
+
+    def fixture(on_error, *, placed=False):
+        program = deepcopy(SUBGRAPH_CASES[0]["data"])
+        name = "start" if placed else "helper"
+        program[1]["content"]["functions"] = {name: {"on_error": on_error}}
+        return program
+
+    def shape(location):
+        return {"severity": "ERROR", "code": "AISOP_E_SUBGRAPH_SHAPE",
+                "location": location, "message": "Expected target name"}
+
+    def local_edge(location):
+        return {"severity": "ERROR", "code": "AISOP_E_SUBGRAPH_LOCAL_EDGE",
+                "location": location, "message": "Target is not in the current graph"}
+
+    path = "/user/content/functions/helper/on_error/"
+    placed = "/user/content/aisop/main/start/functions/on_error/"
+    declared = sorted((*SYS_ERROR_TYPES, "default", "subgraph_not_found", "output_mapping_error", "join_merge_conflict"))
+    cases = [
+        (fixture(dict.fromkeys(declared, None)), [shape(path + name) for name in declared]),
+        (fixture(dict.fromkeys(declared, "other")), []),
+        (fixture({}), []),
+        (fixture({"retry": 1, "circuit_breaker": True, "error_types": {}}), []),
+        (fixture({"retry": 1}, placed=True), [shape(placed + "retry")]),
+        (fixture({"default": False}, placed=True), [shape(placed + "default")]),
+        (fixture({"default": []}), [shape(path + "default")]),
+        (fixture({"default": "missing"}, placed=True), [local_edge(placed + "default")]),
+    ]
+    legacy_node = fixture({})
+    legacy_node[1]["content"]["aisop"]["main"]["start"]["on_error"] = {"default": None}
+    cases.append((legacy_node, [reserved_node_warning("main", "start", "on_error")]))
+
+    with tempfile.TemporaryDirectory(prefix="aisop-error-target-types-") as directory:
+        file = Path(directory) / "case.aisop.json"
+        for program, expected in cases:
+            file.write_text(json.dumps(program), encoding="utf-8")
+            resolver_calls = []
+            for strict in (False, True):
+                assert check(program, resolver=resolver_calls.append, strict_sys_calls=strict) == expected
+                if not any(item["severity"] == "ERROR" for item in expected):
+                    assert validate(program, strict_sys_calls=strict) is None
+                    assert load(str(file), strict_sys_calls=strict) == program
+                    continue
+                first = expected[0]
+                message = f"{first['code']} at {first['location']}: {first['message']}"
+                for action in (lambda: validate(program, strict_sys_calls=strict),
+                               lambda: load(str(file), strict_sys_calls=strict)):
+                    try:
+                        action()
+                    except ValueError as exc:
+                        assert str(exc) == message
+                    else:
+                        raise AssertionError(f"Expected {message}")
+            assert not resolver_calls
+    print("  [PASS] subgraphs: declared on_error target shapes")
+
+
+def test_map_and_retry_member_types():
+    from copy import deepcopy
+    from pathlib import Path
+    from flow_runtime import check
+
+    def fixture(config):
+        program = deepcopy(SUBGRAPH_CASES[0]["data"])
+        program[1]["content"]["functions"] = {"start": config, "item": {}}
+        return program
+
+    def mapped(**members):
+        return {"items_path": "state.items", "iterator": "item", **members}
+
+    def diagnostic(path, message="Expected listed member type"):
+        return {"severity": "ERROR", "code": "AISOP_E_SUBGRAPH_SHAPE",
+                "location": "/user/content/functions/" + path, "message": message}
+
+    above_limit = "Expected concurrency not greater than 10"
+    cases = [
+        (fixture({}), []),
+        (fixture({"map": mapped(), "retry_policy": {"max_attempts": 1}}), []),
+        (fixture({"map": mapped(concurrency=0)}), []),
+        (fixture({"map": mapped(concurrency=9.5)}), []),
+        (fixture({"map": mapped(concurrency=10)}), []),
+        (fixture({"map": mapped(concurrency=10.0)}), []),
+        (fixture({"map": mapped(concurrency=10.000000000000002, iterator="absent")}), [
+            diagnostic("start/map/concurrency", above_limit),
+            diagnostic("start/map/iterator", "Iterator function is not declared"),
+        ]),
+        (fixture({"map": mapped(concurrency="11")}), [diagnostic("start/map/concurrency")]),
+        (fixture({"map": mapped(concurrency=1.5, max_items=0, on_item_error="collect"),
+                  "retry_policy": {"max_attempts": 2.5, "backoff_factor": 0.5,
+                                   "correction_prompt": "try again", "jitter": True, "extra": None}}), []),
+        (fixture({"map": mapped(concurrency=-1, on_item_error="custom"), "retry_policy": {"max_attempts": 0}}), []),
+        (fixture({"map": mapped(concurrency=False, max_items="3", on_item_error=None)}), [
+            diagnostic("start/map/concurrency"), diagnostic("start/map/max_items"),
+            diagnostic("start/map/on_item_error"),
+        ]),
+        (fixture({"retry_policy": {}}), [diagnostic("start/retry_policy/max_attempts")]),
+        (fixture({"retry_policy": {"max_attempts": None, "correction_prompt": {}, "backoff_factor": True,
+                                   "jitter": 1}}), [
+            diagnostic("start/retry_policy/backoff_factor"), diagnostic("start/retry_policy/correction_prompt"),
+            diagnostic("start/retry_policy/jitter"), diagnostic("start/retry_policy/max_attempts"),
+        ]),
+        (fixture({"map": mapped(iterator="absent", max_items=[])}), [
+            diagnostic("start/map/iterator", "Iterator function is not declared"),
+            diagnostic("start/map/max_items"),
+        ]),
+        (fixture({"map": False, "retry_policy": []}), [
+            diagnostic("start/map", "Expected configuration object"),
+            diagnostic("start/retry_policy", "Expected configuration object"),
+        ]),
+    ]
+    unused = fixture({})
+    unused[1]["content"]["functions"]["unused"] = {"retry_policy": {"max_attempts": 1, "jitter": None}}
+    cases.append((unused, [diagnostic("unused/retry_policy/jitter")]))
+    unused_map = fixture({})
+    unused_map[1]["content"]["functions"]["unused"] = {"map": mapped(concurrency=11)}
+    cases.append((unused_map, [diagnostic("unused/map/concurrency", above_limit)]))
+    node = fixture({})
+    node[1]["content"]["aisop"]["main"]["start"].update(map={"concurrency": 11, "max_items": []}, retry_policy={})
+    cases.append((node, [reserved_node_warning("main", "start", key) for key in ("map", "retry_policy")]))
+
+    with tempfile.TemporaryDirectory(prefix="aisop-map-retry-") as directory:
+        file = Path(directory) / "case.aisop.json"
+        for program, expected in cases:
+            file.write_text(json.dumps(program), encoding="utf-8")
+            for strict in (False, True):
+                assert check(program, strict_sys_calls=strict) == expected
+                first = next((item for item in expected if item["severity"] == "ERROR"), None)
+                if first is None:
+                    assert validate(program, strict_sys_calls=strict) is None
+                    assert load(str(file), strict_sys_calls=strict) == program
+                    continue
+                message = f"{first['code']} at {first['location']}: {first['message']}"
+                for action in (lambda: validate(program, strict_sys_calls=strict),
+                               lambda: load(str(file), strict_sys_calls=strict)):
+                    try:
+                        action()
+                    except ValueError as exc:
+                        assert str(exc) == message
+                    else:
+                        raise AssertionError(f"Expected {message}")
+    class HostNumber(int):
+        def __gt__(self, other):
+            raise RuntimeError("Unexpected host comparison during the shape check")
+
+    assert check(fixture({"map": mapped(concurrency=HostNumber(10))})) == []
+    assert check(fixture({"map": mapped(concurrency=HostNumber(11))})) == [
+        diagnostic("start/map/concurrency", above_limit)
+    ]
+    print("  [PASS] subgraphs: declared map and retry member types")
+
+
+def test_function_declared_member_shapes():
+    from copy import deepcopy
+    from pathlib import Path
+    from flow_runtime import check
+
+    def fixture(function):
+        program = deepcopy(SUBGRAPH_CASES[0]["data"])
+        program[1]["content"]["aisop"] = {"main": {"start": {}}}
+        program[1]["content"]["functions"] = {"start": function}
+        return program
+
+    def diagnostic(path, message="Expected listed member type"):
+        return {
+            "severity": "ERROR", "code": "AISOP_E_SUBGRAPH_SHAPE",
+            "location": "/user/content/functions/" + path, "message": message,
+        }
+
+    cases = [
+        (fixture({"join": {}, "context_filter": {}}), []),
+        (fixture({
+            "join": {"merge_strategy": "custom", "timeout_seconds": -0.25, "extra": None},
+            "context_filter": {"include": [], "extra": None},
+        }), []),
+        (fixture({"context_filter": {"exclude": []}}), []),
+        (fixture({"join": {"timeout_seconds": 0}}), []),
+        (fixture({"join": {"merge_strategy": 1, "timeout_seconds": False}}), [
+            diagnostic("start/join/merge_strategy"),
+            diagnostic("start/join/timeout_seconds"),
+        ]),
+        (fixture({"join": {"merge_strategy": None, "timeout_seconds": "3"}}), [
+            diagnostic("start/join/merge_strategy"),
+            diagnostic("start/join/timeout_seconds"),
+        ]),
+        (fixture({"context_filter": {"include": None}}), [diagnostic("start/context_filter/include")]),
+        (fixture({"context_filter": {"exclude": ["valid", 1]}}), [diagnostic("start/context_filter/exclude")]),
+        (fixture({"context_filter": {"include": [None], "exclude": "invalid"}}), [
+            diagnostic("start/context_filter", "context_filter cannot contain both include and exclude"),
+            diagnostic("start/context_filter/exclude"),
+            diagnostic("start/context_filter/include"),
+        ]),
+        (fixture({"context_filter": {"include": [], "exclude": []}}), [
+            diagnostic("start/context_filter", "context_filter cannot contain both include and exclude"),
+        ]),
+        (fixture({"join": [], "context_filter": []}), [
+            diagnostic("start/context_filter", "Expected configuration object"),
+            diagnostic("start/join", "Expected configuration object"),
+        ]),
+    ]
+    unused = fixture({})
+    unused[1]["content"]["functions"]["unused"] = {"context_filter": {"include": [True]}}
+    cases.append((unused, [diagnostic("unused/context_filter/include")]))
+    node = fixture({})
+    node[1]["content"]["aisop"]["main"]["start"]["context_filter"] = {"include": None}
+    cases.append((node, [reserved_node_warning("main", "start", "context_filter")]))
+
+    with tempfile.TemporaryDirectory(prefix="aisop-listed-config-") as directory:
+        file = Path(directory) / "case.aisop.json"
+        for program, expected in cases:
+            file.write_text(json.dumps(program), encoding="utf-8")
+            for strict in (False, True):
+                assert check(program, strict_sys_calls=strict) == expected, program
+                issue = next((item for item in expected if item["severity"] == "ERROR"), None)
+                if issue is None:
+                    assert validate(program, strict_sys_calls=strict) is None
+                    assert load(str(file), strict_sys_calls=strict) == program
+                    continue
+                first_error = f"{issue['code']} at {issue['location']}: {issue['message']}"
+                for action in (
+                    lambda: validate(program, strict_sys_calls=strict),
+                    lambda: load(str(file), strict_sys_calls=strict),
+                ):
+                    try:
+                        action()
+                    except ValueError as exc:
+                        assert str(exc) == first_error
+                    else:
+                        raise AssertionError(f"Expected {first_error}")
+
+    class HostKey(str):
+        pass
+
+    class HostList(list):
+        pass
+
+    native_members = fixture({
+        "join": {HostKey("merge_strategy"): None, 42: None},
+        "context_filter": {"include": HostList(["present.path"])},
+    })
+    assert check(native_members) == []
+    print("  [PASS] function configuration declared members and diagnostic order")
+
+
 def test_entry_and_map_iterator_contract():
     from flow_runtime import check
 
@@ -2127,18 +2561,53 @@ def test_entry_and_map_iterator_contract():
     iterator_location = map_location + "/iterator"
     for config in (None, [], "item"):
         assert_invalid(map_program(config), map_location, "Expected configuration object")
-    assert_invalid(map_program({}), iterator_location, "Expected iterator function name")
+    assert_invalid(map_program({"items_path": "items"}), iterator_location, "Expected iterator function name")
     for iterator in (None, 7, ["item"], {"name": "item"}, "", " item", "item ", "item-name", "3item"):
-        assert_invalid(map_program({"iterator": iterator}), iterator_location, "Expected iterator function name")
+        assert_invalid(map_program({"iterator": iterator, "items_path": "items"}), iterator_location, "Expected iterator function name")
     for iterator in ("missing", "constructor", "toString", "__proto__"):
-        assert_invalid(map_program({"iterator": iterator}), iterator_location, "Iterator function is not declared")
+        assert_invalid(map_program({"iterator": iterator, "items_path": "items"}), iterator_location, "Iterator function is not declared")
     for iterator in ("item", "constructor", "toString", "__proto__"):
-        data = map_program({"iterator": iterator, "items_path": 42})
+        data = map_program({"iterator": iterator, "items_path": "items"})
         data[1]["content"]["functions"][iterator] = {}
         assert check(data) == []
         assert validate(data) is None
 
-    bad_local_step = map_program({"iterator": "missing"})
+    items_path_location = map_location + "/items_path"
+    items_path_message = "Expected items_path string"
+    missing_items_path = map_program({"iterator": "work"})
+    malformed_items_paths = [
+        missing_items_path,
+        *(map_program({"iterator": "work", "items_path": value}) for value in (None, 42, True, [], {})),
+    ]
+    for data in malformed_items_paths:
+        data[1]["content"]["functions"]["work"] = {}
+        assert_invalid(data, items_path_location, items_path_message)
+        assert check(data, strict_sys_calls=True) == check(data)
+    for value in ("", "items", "state.items", "current_item.children", "$.items", "null"):
+        data = map_program({"iterator": "work", "items_path": value})
+        data[1]["content"]["functions"]["work"] = {}
+        assert check(data) == []
+        assert check(data, strict_sys_calls=True) == []
+
+    both_missing = check(map_program({}))
+    assert [(issue["location"], issue["message"]) for issue in both_missing] == [
+        (items_path_location, items_path_message),
+        (iterator_location, "Expected iterator function name"),
+    ]
+
+    with tempfile.TemporaryDirectory(prefix="aisop-items-path-") as directory:
+        file_name = os.path.join(directory, "map.aisop.json")
+        with open(file_name, "w", encoding="utf-8") as fixture:
+            json.dump(missing_items_path, fixture)
+        for strict in (False, True):
+            try:
+                load(file_name, strict_sys_calls=strict)
+            except ValueError as error:
+                assert str(error) == f"AISOP_E_SUBGRAPH_SHAPE at {items_path_location}: {items_path_message}"
+            else:
+                assert False, items_path_location
+
+    bad_local_step = map_program({"iterator": "missing", "items_path": "items"})
     bad_local_step[1]["content"]["functions"]["start"]["step1"] = "RUN aisop.main"
     diagnostics = check(bad_local_step)
     assert [(issue["severity"], issue["code"], issue["location"]) for issue in diagnostics] == [
@@ -2153,6 +2622,534 @@ def test_entry_and_map_iterator_contract():
     }]
     assert validate(indirect) is None
     print("  [PASS] subgraphs: top-level instruction and declared map iterator")
+
+
+
+def test_mermaid_ordinary_edge_order():
+    from flow_runtime import check
+
+    graph = """graph TD
+__proto__ --> d0 & d1 & d0 & d2 & d3 & d4 & d5 & d6
+__proto__ --> d3 & constructor & toString & d6
+other & other & fresh --> d2 & d0 & d1 & d0 & d3 & d4 & d5 & d6
+__proto__ --> d0 & d8
+other --> constructor
+"""
+    parsed = parse_mermaid(graph)
+    assert parsed == {
+        "nodes": {
+            "__proto__": {"next": ["d0", "d1", "d2", "d3", "d4", "d5", "d6",
+                                    "constructor", "toString", "d8"]},
+            **{f"d{i}": {} for i in range(7)},
+            "constructor": {}, "toString": {},
+            "other": {"next": ["d2", "d0", "d1", "d3", "d4", "d5", "d6", "constructor"]},
+            "fresh": {"next": ["d2", "d0", "d1", "d3", "d4", "d5", "d6"]},
+            "d8": {},
+        },
+        "node_types": {},
+        "node_labels": {},
+    }
+    # A fixed-size graph checks complete ordered adjacency without machine-specific timing.
+    sources = [f"source_{i}" for i in range(64)]
+    targets = [f"target_{i}" for i in range(128)]
+    row = " & ".join(sources) + " --> " + " & ".join(targets)
+    graph = f"graph TD\n{row}\n{row}"
+    expected = {source: {"next": targets} for source in sources}
+    expected.update({target: {} for target in targets})
+    parsed = parse_mermaid(graph)
+    assert parsed == {"nodes": expected, "node_types": {}, "node_labels": {}}
+    assert list(parsed["nodes"]) == sources + targets
+    program = json.loads(json.dumps(SIMPLE_FLOW))
+    program[1]["content"]["aisop"]["main"] = graph
+    program[1]["content"]["functions"] = {}
+    assert check(program) == []
+    print("  [PASS] Mermaid ordinary edge order, deduplication, and grouped graph")
+
+
+def test_json_flow_execute_mode_placement():
+    from flow_runtime import check
+
+    program = json.loads(json.dumps(SUBGRAPH_CASES[0]["data"]))
+    content = program[1]["content"]
+    content["aisop"] = {"main": {"start": {"next": ["done"], "execute_mode": "agent"}, "done": {}}}
+    content["functions"] = {"start": {"step1": "Explain the result"}}
+    warning = [{
+        "severity": "WARNING", "code": "AISOP_W_SUBGRAPH_NODE_EXECUTE_MODE",
+        "location": "/user/content/aisop/main/start/execute_mode",
+        "message": "execute_mode belongs in the function definition",
+    }]
+    assert check(program) == warning
+    assert check(program, strict_sys_calls=True) == warning
+    assert validate(program) is None
+
+    content["functions"]["start"]["execute_mode"] = content["aisop"]["main"]["start"].pop("execute_mode")
+    assert check(program) == []
+    assert validate(program) is None
+    print("  [PASS] JSON Flow node execute_mode warns without rejecting the graph")
+
+
+def test_strict_sys_call_checks():
+    import subprocess
+    import sys
+    from pathlib import Path
+    from flow_runtime import check
+
+    program = load(str(Path(__file__).with_name("example.aisop.json")))
+    function = program[1]["content"]["functions"]["greet"]
+    location = "/user/content/functions/greet/"
+    syntax = "AISOP_E_SUBGRAPH_CALL_SYNTAX"
+    timeout = "AISOP_E_SYS_CONFIRM_TIMEOUT_VALUE"
+    syntax_message = "Expected one whole sys call with valid syntax"
+    number_message = "Expected a numeric sys.io.confirm timeout"
+    range_message = "Expected a finite sys.io.confirm timeout in seconds with 0 < timeout <= 9007199254740991"
+
+    def issue(step, code, message):
+        return {"severity": "ERROR", "code": code, "location": location + step, "message": message}
+
+    valid = (
+        "sys.io.notify('ready') -> _result2",
+        "sys.io.confirm('ready', options=['a','a']) -> choice",
+        "sys.io.select('Env', options=['dev','dev']) -> env",
+        "sys.io.confirm('ready', options=[]) -> choice",
+        "sys.io.select('Env', options=[]) -> env",
+        "sys.io.notify('ready', __proto__=true, constructor=false, Message='a', message='b')",
+        "sys.io.confirm('ready')",
+        "sys.io.confirm('ready', timeout=delay)",
+        "sys.io.confirm('ready', timeout=delay + 1)",
+        "sys.io.confirm('ready', timeout=0.01)",
+        "sys.io.confirm('ready', timeout=9007199254740991)",
+        "sys.io.confirm('ready', timeout=9007199254740991.1)",
+        "sys.io.notify('ready',)",
+        "sys.io.confirm('ok?', timeout=15,)",
+        "sys.io.notify(['a',,'b'])",
+        "sys.io.notify(=1)",
+        "sys.io.notify('ready', cfg.flag=1)",
+        "sys.io.notify('ready'\u00a0'again')",
+        "sys.io.confirm('ready', timeout==1)",
+        "sys.io.confirm('ready', timeout=cfg.delay)",
+        "sys.io.confirm('ready', timeout\u00a0=\u00a00)",
+        "sys.io.confirm('ready', timeout=1, timeout=cfg.delay)",
+        'sys.io.notify("line\u2028break")',
+        "sys.io.nofity 'ready'",
+    )
+    mismatched_delimiter = "sys.io.notify(['ready')"
+    malformed = (
+        "sys.io.notify('ready') -> café",
+        "sys.io.notify('ready') -> 2result",
+        "sys.io.notify('ready') -> null",
+        "sys.io.notify(,'ready')",
+        "sys.io.notify('ready',,'again')",
+        "sys.io.notify('ready' 'again')",
+        "sys.io.notify('ready', message=)",
+        "sys.io.notify('ready', message=first, message=second)",
+        "sys.io.notify('ready', __proto__=first, __proto__=second)",
+        "sys.io.confirm('ready', timeout=0, timeout=1)",
+        "sys.io.confirm('ready', timeout=)",
+        "sys.io.notify('ready') -> true",
+        "sys.io.notify('ready') -> false",
+        "sys.io.notify('ready') -> a.b",
+        "sys.io.notify(alpha\u2028beta)",
+        "sys.io.notify(alpha\u2029beta)",
+        "sys.io.notify([alpha\u2028beta])",
+        "sys.io.notify({x: alpha\u2029beta})",
+    )
+    cases = [(step, []) for step in valid]
+    cases += [(step, [issue("step1", syntax, syntax_message)]) for step in malformed]
+    for argument in ("null", "false", "'1'", "[1]"):
+        cases.append((f"sys.io.confirm('ready', timeout={argument})", [issue("step1", timeout, number_message)]))
+    for argument in ("0", "-1", "1e999", "1e-999", "9007199254740991.5", "9007199254740992"):
+        cases.append((f"sys.io.confirm('ready', timeout={argument})", [issue("step1", timeout, range_message)]))
+    cases.append(("sys.io.confirm(cfg.question, timeout=0)", [issue("step1", timeout, range_message)]))
+    for step, expected in cases:
+        function["step1"] = step
+        assert check(program) == [], step
+        assert check(program, strict_sys_calls=True) == expected, step
+    whole_call_errors = (
+        "sys.io.notify('ready') ->",
+        "sys.io.notify('ready') -> result note",
+        "sys.io.notify",
+        "sys.io.notify 'ready'",
+        "sys.io.notify is used later",
+        "sys.io.notify('ready'",
+        mismatched_delimiter,
+        "sys.io.notify('ready') result",
+        "sys.io.confirm('Deploy?', options=['a', 'b')",
+        "sys.io.confirm('ok') (please)",
+        "sys.io.confirm('ok') -> result note",
+    )
+    for step in whole_call_errors:
+        function["step1"] = step
+        expected = [issue("step1", syntax, syntax_message)]
+        assert check(program) == expected, step
+        assert check(program, strict_sys_calls=True) == expected, step
+    assert parse_sys_call(malformed[0])["store"] == "café"
+    assert parse_sys_call(mismatched_delimiter)["valid"] is True
+
+    function.update(step3="sys.io.confirm('ready', timeout=0, timeout=1)",
+                    step2="sys.io.confirm('ready', timeout=0)",
+                    step1="sys.io.notify('ready') -> null")
+    expected = [issue("step1", syntax, syntax_message), issue("step2", timeout, range_message),
+                issue("step3", syntax, syntax_message)]
+    assert check(program) == []
+    assert check(program, strict_sys_calls=True) == expected
+    try:
+        validate(program, strict_sys_calls=True)
+    except ValueError as error:
+        assert str(error) == f"{syntax} at {location}step1: {syntax_message}"
+    else:
+        raise AssertionError("strict validation accepted malformed SYS steps")
+
+    with tempfile.TemporaryDirectory(prefix="aisop-strict-cli-") as directory:
+        file = Path(directory) / "program.aisop.json"
+        file.write_bytes(json.dumps(program).encode("utf-8"))
+        command = [sys.executable, "-B", str(Path(__file__).with_name("run.py"))]
+        normal = subprocess.run([*command, str(file)], capture_output=True, timeout=30)
+        strict = subprocess.run([*command, "--strict-sys-calls", str(file), "--prompt"],
+                                capture_output=True, timeout=30)
+        assert normal.returncode == 0 and normal.stdout and not normal.stderr
+        assert strict.returncode != 0 and not strict.stdout
+        assert f"{syntax} at {location}step1".encode("ascii") in strict.stderr
+        function["step1"] = "sys.io.confirm('ok') ->"
+        file.write_bytes(json.dumps(program).encode("utf-8"))
+        for argv in ([*command, str(file)], [*command, "--strict-sys-calls", str(file)]):
+            malformed_call = subprocess.run(argv, capture_output=True, timeout=30)
+            assert malformed_call.returncode == 1 and not malformed_call.stdout
+            assert f"{syntax} at {location}step1: {syntax_message}".encode("ascii") in malformed_call.stderr
+    print("  [PASS] opt-in strict SYS calls, timeout diagnostics, and CLI gate")
+
+
+def test_strict_sys_call_priority():
+    from pathlib import Path
+    from flow_runtime import check
+
+    location = "/user/content/functions/greet/step1"
+    syntax = "AISOP_E_SUBGRAPH_CALL_SYNTAX"
+    timeout = "AISOP_E_SYS_CONFIRM_TIMEOUT_VALUE"
+    run_message = "Expected one whole RUN step"
+    sys_message = "Expected one whole sys call with valid syntax"
+    range_message = "Expected a finite sys.io.confirm timeout in seconds with 0 < timeout <= 9007199254740991"
+
+    def error(code, message, path=location):
+        return {"severity": "ERROR", "code": code, "location": path, "message": message}
+
+    def with_step(step):
+        program = load(str(Path(__file__).with_name("example.aisop.json")))
+        program[1]["content"]["functions"]["greet"]["step1"] = step
+        return program
+
+    def expect(program, normal, strict):
+        assert check(program) == normal
+        assert check(program, strict_sys_calls=True) == strict
+
+    run_error = error(syntax, run_message)
+    sys_error = error(syntax, sys_message)
+    timeout_error = error(timeout, range_message)
+    expect(with_step("sys.io.notify('Ready'); RUN aisop.helper"), [sys_error], [sys_error])
+    expect(with_step("sys.io.notify('Ready') RUN aisop.helper\ufeff"), [sys_error], [sys_error])
+    expect(with_step("sys.io.confirm(RUN aisop.helper, timeout=0)"), [run_error], [run_error])
+    expect(with_step("sys.io.confirm(helper, timeout=0)"), [], [timeout_error])
+    expect(with_step("sys.io.confirm('ready', timeout=0) -> null"), [], [sys_error])
+    expect(with_step("\ufeffsys.io.notify('ready')"), [sys_error], [sys_error])
+
+    step = "sys.io.confirm('ready', timeout=0)"
+    missing_main = with_step(step)
+    missing_main[1]["content"]["aisop"] = {}
+    graph_error = error("AISOP_E_SUBGRAPH_SHAPE", "Expected graph object containing main", "/user/content/aisop")
+    expect(missing_main, [graph_error], [graph_error])
+
+    wrong_entry = with_step(step)
+    wrong_entry[1]["content"]["instruction"] = "RUN aisop.other"
+    instruction_error = error("AISOP_E_SUBGRAPH_SHAPE", "Expected RUN aisop.main as the top-level instruction",
+                              "/user/content/instruction")
+    expect(wrong_entry, [instruction_error], [timeout_error, instruction_error])
+    try:
+        validate(wrong_entry, strict_sys_calls=True)
+    except ValueError as failure:
+        assert str(failure) == f"{timeout} at {location}: {range_message}"
+    else:
+        raise AssertionError("strict validation accepted an invalid timeout and entry instruction")
+
+    source = json.dumps(with_step(step))
+    version = '"version": "1.0.0"'
+    assert source.count(version) == 1
+    with tempfile.TemporaryDirectory(prefix="aisop-strict-priority-") as directory:
+        file = Path(directory) / "duplicate.aisop.json"
+        file.write_bytes(source.replace(version, f"{version}, {version}", 1).encode("utf-8"))
+        for strict in (False, True):
+            try:
+                load(str(file), strict_sys_calls=strict)
+            except ValueError as failure:
+                assert str(failure) == failure.code == "AISOP_E_JSON_INPUT"
+            else:
+                raise AssertionError("load accepted a duplicate JSON key")
+
+    unknown = error("AISOP_E_SYS_CALL_UNKNOWN", "Unknown AISOP system call name")
+    expect(with_step("sys.io.nofity('Ready'); RUN aisop.helper"), [run_error, unknown], [run_error, unknown])
+    print("  [PASS] strict SYS diagnostic priority across steps and file input")
+
+
+def test_strict_sys_call_switch_paths():
+    import subprocess
+    import sys
+    from pathlib import Path
+    from flow_runtime import check
+
+    reference = Path(__file__).resolve().parent
+    command = [sys.executable, "-B", str(reference / "run.py")]
+    flag = "--strict-sys-calls"
+    usage = b"Usage: --strict-sys-calls [FILE] [--prompt [TEXT]] or --strict-sys-calls --test"
+    syntax = "AISOP_E_SUBGRAPH_CALL_SYNTAX at /user/content/functions/greet/step1"
+    program = load(str(reference / "example.aisop.json"))
+    program[1]["content"]["functions"]["greet"]["step1"] = "sys.io.notify('ready') -> null"
+
+    def run(*args):
+        return subprocess.run([*command, *args], capture_output=True, timeout=30)
+
+    with tempfile.TemporaryDirectory(prefix="aisop-strict-switch-") as directory:
+        valid = Path(directory) / "valid.aisop.json"
+        bad = Path(directory) / "bad.aisop.json"
+        valid.write_bytes((reference / "example_syscalls.aisop.json").read_bytes())
+        bad.write_bytes(json.dumps(program).encode("utf-8"))
+        invalid_arguments = (
+            (str(valid), str(bad)),
+            (str(valid), "extra", "--prompt"),
+            (str(valid), "--prompt", "hello", "extra"),
+            ("--test", "extra"),
+            ("",),
+            ("", "--prompt"),
+            ("", "--prompt", "hello"),
+            (str(Path(directory) / "absent.aisop.json"), "extra"),
+        )
+        for args in invalid_arguments:
+            result = run(flag, *args)
+            assert (result.returncode, result.stdout, result.stderr.rstrip(b"\r\n")) == (2, b"", usage), args
+
+        for args in ((str(valid),), (str(valid), "--prompt", "hello"), ("--prompt", "hello")):
+            result = run(flag, *args)
+            assert result.returncode == 0 and result.stdout and not result.stderr, args
+
+        for args in (
+            (str(bad), flag),
+            (str(valid), "--prompt", "hello", flag),
+            (flag, flag),
+            (flag, str(valid), flag),
+            (str(valid), "--prompt", flag, flag),
+            (str(Path(directory) / "absent.aisop.json"), flag),
+        ):
+            result = run(*args)
+            assert (result.returncode, result.stdout, result.stderr.rstrip(b"\r\n")) == (2, b"", usage), args
+
+        for prefix in ((), (flag,)):
+            result = run(*prefix, str(valid), "--prompt", flag)
+            assert result.returncode == 0 and flag.encode("ascii") in result.stdout and not result.stderr
+
+        # Use a stand-in suite so failed rejection cannot recursively run this test.
+        for filename in ("run.py", "flow_runtime.py"):
+            (Path(directory) / filename).write_bytes((reference / filename).read_bytes())
+        (Path(directory) / "test_all.py").write_text('print("suite selected")\n', encoding="utf-8")
+        test_command = [sys.executable, "-B", str(Path(directory) / "run.py")]
+        result = subprocess.run([*test_command, "--test", flag], capture_output=True, timeout=30)
+        assert (result.returncode, result.stdout, result.stderr.rstrip(b"\r\n")) == (2, b"", usage)
+        result = subprocess.run([*test_command, flag, "--test"], capture_output=True, timeout=30)
+        assert (result.returncode, result.stdout.rstrip(b"\r\n"), result.stderr) == (0, b"suite selected", b"")
+        result = run(flag, str(bad))
+        assert result.returncode == 1 and not result.stdout and syntax.encode("ascii") in result.stderr
+        result = run(flag, str(valid), "--prompt", "--test")
+        assert result.returncode == 0 and b"--test" in result.stdout and not result.stderr
+
+        for option in (1, "yes"):
+            assert check(program, strict_sys_calls=option) == []
+        validate(program, strict_sys_calls=1)
+        assert load(str(bad), strict_sys_calls="yes") == json.loads(bad.read_bytes())
+        try:
+            load(str(bad), strict_sys_calls=True)
+        except ValueError as failure:
+            assert str(failure) == f"{syntax}: Expected one whole sys call with valid syntax"
+        else:
+            raise AssertionError("strict load accepted a malformed receiver")
+
+    print("  [PASS] strict SYS command switches, explicit API opt-in, and strict load")
+
+
+def test_examples_strict_sys_calls():
+    from pathlib import Path
+    from flow_runtime import check
+
+    examples = sorted(Path(__file__).resolve().parent.glob("example*.aisop.json"))
+    assert len(examples) == 3
+    for file in examples:
+        program = json.loads(file.read_bytes())
+        assert check(program, standalone=True) == [], file
+        assert check(program, standalone=True, strict_sys_calls=True) == [], file
+        assert load(str(file), strict_sys_calls=True) == program, file
+    print("  [PASS] all three standalone examples pass strict SYS checks")
+
+
+def test_json_flow_execute_mode_other_graphs():
+    from copy import deepcopy
+    from pathlib import Path
+    from flow_runtime import check
+
+    def warning(location):
+        return {
+            "severity": "WARNING", "code": "AISOP_W_SUBGRAPH_NODE_EXECUTE_MODE", "location": location,
+            "message": "execute_mode belongs in the function definition",
+        }
+
+    def expect(program, expected):
+        assert check(program) == expected
+        assert check(program, strict_sys_calls=True) == expected
+
+    hybrid = deepcopy(MIXED_FLOW)
+    expect(hybrid, [])
+    program = deepcopy(SUBGRAPH_CASES[0]["data"])
+    user = program[1]["content"]
+    user["aisop"] = {
+        "main": {"start": {"next": ["done"]}, "done": {}},
+        "helper": {"work": {"next": ["finish"], "execute_mode": "agent"}, "finish": {}},
+    }
+    user["functions"] = {"start": {"step1": "RUN aisop.helper"}, "work": {"step1": "Explain the result"}}
+    helper_warning = warning("/user/content/aisop/helper/work/execute_mode")
+    expect(program, [helper_warning])
+    validate(program, strict_sys_calls=True)
+    user["aisop"]["main"]["start"]["execute_mode"] = "inline"
+    expect(program, [helper_warning, warning("/user/content/aisop/main/start/execute_mode")])
+    for graph, node in (("main", "start"), ("helper", "work")):
+        user["functions"][node]["execute_mode"] = user["aisop"][graph][node].pop("execute_mode")
+    expect(program, [])
+    user["functions"]["work"]["execute_mode"] = "bogus"
+    expect(program, [{
+        "severity": "ERROR", "code": "AISOP_E_SUBGRAPH_EXECUTE_MODE",
+        "location": "/user/content/functions/work/execute_mode", "message": "Expected inline or agent",
+    }])
+
+    hybrid_user = hybrid[1]["content"]
+    node = hybrid_user["aisop"]["sub"]["check"]
+    node["execute_mode"] = "agent"
+    expect(hybrid, [warning("/user/content/aisop/sub/check/execute_mode")])
+    validate(hybrid, strict_sys_calls=True)
+    with tempfile.TemporaryDirectory(prefix="aisop-re2-hybrid-") as directory:
+        file = Path(directory) / "hybrid.aisop.json"
+        file.write_bytes(json.dumps(hybrid).encode("utf-8"))
+        assert load(str(file)) == hybrid
+        assert load(str(file), strict_sys_calls=True) == hybrid
+    hybrid_user["functions"]["check"]["execute_mode"] = node.pop("execute_mode")
+    expect(hybrid, [])
+
+    closed = [
+        {"role": "system", "content": {
+            "protocol": "AISOP V1.0.0", "axiom_0": "Human_Sovereignty_and_Wellbeing",
+            "id": "binding_proof", "name": "Binding proof", "version": "1.0.0",
+            "flow_format": "jsonflow", "params": {"declared": "string"},
+        }},
+        {"role": "user", "content": {
+            "instruction": "RUN aisop.main", "aisop": {"main": {"start": {"next": ["end"]}, "end": {}}},
+            "functions": {"start": {"output_mapping": "result"}},
+        }},
+    ]
+    expect(closed, [{
+        "severity": "WARNING", "code": "AISOP_W_SUBGRAPH_OUTPUT_MAPPING",
+        "location": "/user/content/functions/start/output_mapping",
+        "message": "Configuration-only inline node has no explicit output to map",
+    }])
+    # A prior structural diagnostic skips the optional binding proof.
+    closed[1]["content"]["aisop"]["main"]["end"]["execute_mode"] = "inline"
+    expect(closed, [warning("/user/content/aisop/main/end/execute_mode")])
+    def reserved_warning(node_path, key):
+        return {
+            "severity": "WARNING", "code": "AISOP_W_SUBGRAPH_NODE_RESERVED_KEY",
+            "location": f"{node_path}/{key}", "message": f"{key} belongs in the function definition",
+        }
+
+    sub_path = "/user/content/aisop/sub/check"
+    reserved = {
+        "retry_policy": False, "map": [1], "constraints": 7, "output_mapping": None,
+        "join": {}, "on_error": "ignored", "context_filter": [], "execute_mode": "bogus",
+    }
+    expected = [
+        reserved_warning(sub_path, "constraints"),
+        reserved_warning(sub_path, "context_filter"),
+        warning(sub_path + "/execute_mode"),
+        reserved_warning(sub_path, "join"),
+        reserved_warning(sub_path, "map"),
+        reserved_warning(sub_path, "on_error"),
+        reserved_warning(sub_path, "output_mapping"),
+        reserved_warning(sub_path, "retry_policy"),
+    ]
+    for keys in (list(reserved), reversed(reserved)):
+        for key in keys:
+            node[key] = reserved[key]
+        node["vendor_extension"] = {"join": {}}
+        node["Join"] = False
+        expect(hybrid, expected)
+        validate(hybrid)
+        validate(hybrid, strict_sys_calls=True)
+        with tempfile.TemporaryDirectory(prefix="aisop-node-reserved-") as directory:
+            file = Path(directory) / "hybrid.aisop.json"
+            file.write_bytes(json.dumps(hybrid).encode("utf-8"))
+            assert load(str(file)) == hybrid
+            assert load(str(file), strict_sys_calls=True) == hybrid
+        for key in reserved:
+            node.pop(key)
+        expect(hybrid, [])
+
+    closed_user = closed[1]["content"]
+    closed_main = closed_user["aisop"]["main"]
+    del closed_main["end"]["execute_mode"]
+    closed_user["functions"] = {"end": {"output_mapping": "result"}}
+    proof_warning = {
+        "severity": "WARNING", "code": "AISOP_W_SUBGRAPH_OUTPUT_MAPPING",
+        "location": "/user/content/functions/end/output_mapping",
+        "message": "Configuration-only inline node has no explicit output to map",
+    }
+    expect(closed, [proof_warning])
+    closed_main["start"]["join"] = {}
+    start_path = "/user/content/aisop/main/start"
+    misplaced_join = reserved_warning(start_path, "join")
+    expect(closed, [misplaced_join, proof_warning])
+    closed_main["start"]["execute_mode"] = "inline"
+    expect(closed, [warning(start_path + "/execute_mode"), misplaced_join])
+    print("  [PASS] RE2 warning in called and hybrid graphs, load, and binding proof suppression")
+
+
+
+def test_loading_mode_field():
+    from flow_runtime import check
+
+    data = [
+        {"role": "system", "content": {
+            "protocol": "AISOP V1.0.0", "axiom_0": "Human_Sovereignty_and_Wellbeing",
+            "id": "loading_mode_shape", "name": "Loading mode shape", "version": "1.0.0",
+            "flow_format": "jsonflow",
+        }},
+        {"role": "user", "content": {
+            "instruction": "RUN aisop.main", "aisop": {"main": {"start": {"next": ["end"]}, "end": {}}},
+            "functions": {"start": {"step1": "Document one result."}},
+        }},
+    ]
+    meta = data[0]["content"]
+    expected = [{"severity": "ERROR", "code": "AISOP_E_SUBGRAPH_SHAPE",
+                 "location": "/system/content/loading_mode", "message": "Expected string field"}]
+    for strict in (False, True):
+        assert check(data, strict_sys_calls=strict) == []
+        for candidate in ("normal", "node", "lite", "future-mode", ""):
+            meta["loading_mode"] = candidate
+            assert check(data, strict_sys_calls=strict) == []
+        for candidate in (None, True, 7, ["node"], {"mode": "normal"}):
+            meta["loading_mode"] = candidate
+            assert check(data, strict_sys_calls=strict) == expected
+        del meta["loading_mode"]
+
+    class HostKey:
+        def __hash__(self):
+            return hash("loading_mode")
+
+        def __eq__(self, other):
+            raise AssertionError("unexpected host key comparison")
+
+    meta[HostKey()] = None
+    assert check(data) == []
+    print("  [PASS] Optional loading mode data member")
 
 
 if __name__ == "__main__":
@@ -2213,6 +3210,7 @@ if __name__ == "__main__":
     test_subgraph_contract_cases()
     test_diagnostic_order()
     test_mermaid_route_conflicts()
+    test_mermaid_role_warning()
     test_json_flow_next()
     test_json_flow_next_host_lists()
     test_subgraph_call_api()
@@ -2228,5 +3226,17 @@ if __name__ == "__main__":
     test_stage2_raw_json_contract()
     test_stage2_api_boundaries()
     test_stage3_static_contract()
+    test_function_outer_config_shapes()
+    test_function_declared_member_shapes()
+    test_map_and_retry_member_types()
+    test_unplaced_declared_error_handler_types()
+    test_loading_mode_field()
     test_entry_and_map_iterator_contract()
+    test_mermaid_ordinary_edge_order()
+    test_json_flow_execute_mode_placement()
+    test_strict_sys_call_checks()
+    test_strict_sys_call_priority()
+    test_strict_sys_call_switch_paths()
+    test_examples_strict_sys_calls()
+    test_json_flow_execute_mode_other_graphs()
     print("\nAll subgraph tests passed!")

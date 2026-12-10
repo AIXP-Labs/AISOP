@@ -4,6 +4,8 @@
 **Date**: 2026-04-15
 **Deciders**: AISOP maintainers
 
+> **Current V1.0.0 confirmation outcomes.** Under [specification §6.2](https://github.com/AIXP-Labs/AISOP/blob/main/specification/aisop-spec.md#62-sysioconfirm--human-confirmation--inviolable), an active `sys.io.confirm` wait blocks normal continuation at every trust level. Continuation on the success path requires explicit human approval of the presented operation and its relevant parameters, including selection of a provided option when `options` is present. The step or wait can fail, for example because of an invalid explicit timeout, expiry, an unavailable interface, cancellation, or a host-ended wait whose outcome can be reported. Failure grants no approval. On a permitted failure path, the same protected operation requires fresh explicit human approval for its relevant parameters. The interface form may vary. The decision and audit requirements still apply, and a notification or event does not satisfy a reached confirmation. The original decision and dated clarifications are retained below.
+
 ## Context
 
 Axiom 0 ("Human Sovereignty and Wellbeing") is a normative principle — but principles without enforcement mechanisms drift over time. Every protocol that aspires to long-term safety needs at least one execution-layer construct that:
@@ -21,6 +23,8 @@ The candidate constructs that could carry this weight in AISOP:
 
 ## Decision
 
+> **Original decision.** Apply [specification §6.2](https://github.com/AIXP-Labs/AISOP/blob/main/specification/aisop-spec.md#62-sysioconfirm--human-confirmation--inviolable) for the current failure and success outcomes of an active wait.
+
 `sys.io.confirm` is the **inviolable** execution-layer guarantee of Axiom 0:
 
 1. `sys.io.confirm` is **forced-blocking**. It cannot return until the human operator responds.
@@ -31,12 +35,16 @@ The candidate constructs that could carry this weight in AISOP:
 
 ## Rationale
 
+> Tests of human confirmation require an executing host. See the [reference implementation scope](#current-reference-implementation-scope-2026-11-15) for checker coverage.
+
 - **One inviolable primitive is enough.** A protocol that has even a single guaranteed human-in-the-loop point at irreversible decisions cannot be trivially weaponized.
 - **Trust-level bypass would defeat the purpose.** A "skip confirm at T4" rule would force the question of who controls the trust level — and that authority becomes the new attack surface.
 - **Mechanical enforcement is verifiable.** Reference implementations can include a test that asserts no code path returns from `sys.io.confirm` without a real human response.
 - **The guarantee is minimal.** It does not constrain creativity, performance, or sophistication — it only protects the moment of human decision.
 
 ## Consequences
+
+> The original consequences describe an execution implementation. The host may use any interface form that meets the current decision and audit requirements.
 
 ### Positive
 
@@ -90,3 +98,7 @@ Align Axiom 0: Human Sovereignty and Wellbeing. Version: AISOP V1.0.0. www.aisop
 Under specification §6.2, an active confirmation wait blocks normal continuation. Normal continuation requires explicit human approval. An explicit rejection during an active wait raises `confirm_rejected`. An expired wait, a confirmation that cannot be presented, a human cancellation, or a host-ended wait whose outcome can still be reported raises `confirm_timeout` with `expired`, `no_interface`, `cancelled`, or `host_ended`, respectively.
 
 An error path carries no approval. Performing the same protected operation on that path requires fresh explicit human approval covering the operation and its relevant parameters. Static checking provides no evidence that a live human gate occurred.
+
+## Clarification — 2026-12-08
+
+Under specification §6.2, a `sys.io.confirm` step with a static error is not dispatched or presented, and execution does not continue past it. For a call admitted by the applicable static checks, an explicit `timeout` whose value is invalid under §6.2, including a missing bare-name binding, fails the step before presentation, with an error type defined by the host or consumer protocol rather than `confirm_timeout`. This applies even when the confirmation cannot be presented. A decision that does not count for the wait raises no `confirm_rejected`. None of these outcomes grants approval; a path entered through any failure of the step remains subject to the restriction on the protected operation, and the audit trail records the outcome. The decision that `sys.io.confirm` is inviolable is unchanged.

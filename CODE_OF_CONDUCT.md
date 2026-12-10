@@ -39,7 +39,9 @@ Any protocol change request that compromises Axiom 0 — particularly the immuta
 
 ## Reporting
 
-Instances of unacceptable behavior may be reported to the AISOP Protocol maintainers through the channels listed in [SECURITY.md](SECURITY.md).
+Report conduct concerns privately to the AISOP Protocol maintainers. If you need a private contact route, use a public issue only to ask how to reach the maintainers privately. Keep names, incident details, and evidence out of the public request. Confirm who will receive the report before sharing details.
+
+For vulnerabilities in the specification or reference implementations, follow the [Security Policy](SECURITY.md#reporting-a-vulnerability).
 
 All reports will be reviewed and investigated promptly and fairly.
 

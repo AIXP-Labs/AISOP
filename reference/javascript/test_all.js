@@ -484,6 +484,16 @@ function test_render_flow() {
   const output = renderFlow(SIMPLE_FLOW);
   assert(output.includes("greet"));
   assert(output.includes("classify"));
+  assert.strictEqual(renderFlow(SIMPLE_FLOW, "missing"), "(empty)");
+  assert.strictEqual(renderFlow(SIMPLE_FLOW, "__proto__"), "(empty)");
+
+  const declared = JSON.parse(JSON.stringify(SIMPLE_FLOW));
+  const content = declared[1].content;
+  const graph = "graph TD\nside[Side] --> done_side((Done))";
+  content.aisop = {...content.aisop, ["__proto__"]: graph};
+  content.functions.greet.step2 = "RUN aisop.__proto__";
+  validate(declared);
+  assert.strictEqual(renderFlow(declared, "__proto__"), graph);
   console.log("  [PASS] renderFlow: returns Mermaid");
 }
 
@@ -757,9 +767,9 @@ function test_sys_call_extra_closing_parenthesis() {
     ["sys.llm.json('Extract', schema={items:['a)','b']}) -> result", null, "'Extract', schema={items:['a)','b']}", "result"],
     ["sys.io.input('Label)')\t->\tanswer", null, "'Label)'", "answer"],
     ["sys.not_registered('Label'))", unknown, "'Label')", null],
-    ["sys.io.input('Label') )", null, "'Label')", null],
-    ["sys.io.input('Label')))", null, "'Label'))", null],
-    ["sys.io.input('Label')) -> answer", null, "'Label')", "answer"],
+    ["sys.io.input('Label') )", syntax, "'Label')", null],
+    ["sys.io.input('Label')))", syntax, "'Label'))", null],
+    ["sys.io.input('Label')) -> answer", syntax, "'Label')", "answer"],
     ["sys.io.input('Label') -> answer))", null, "'Label') -> answer)", null],
     ["sys.io.input('Label'))\u0085", syntax, null, null],
   ];
@@ -829,7 +839,7 @@ function test_system_call_candidate_diagnostics() {
     ["sys.io.notify({'nested': [' ->\u00a0result', ')']})\u00a0-> result", [syntax]],
     ["sys.io.notify({'nested': [' ->\u00a0result', ')']})->result", []],
     ["sys.io.notify('Ready') -> café", []],
-    ["sys.io.notify('Ready') ->", []],
+    ["sys.io.notify('Ready') ->", [syntax]],
     ["sys.io.notify \t('Ready')", [syntax]],
     ["sys.io.not\u200cify('Ready')", [syntax]],
     ["sys.io.notify\u200d('Ready')", [syntax]],
@@ -851,9 +861,10 @@ function test_system_call_candidate_diagnostics() {
   for (const name of ["notife\u0301", "notify\u0903", "\u0667\u0301",
                       "\u{10400}", "\u{11f04}", "ｎｏｔｉｆｙ"])
     assert.deepStrictEqual(errors("sys.io." + name + "('Ready')").map(item => item.code), [unknown], name);
-  for (const name of ["\u0301notify", "_\u0301notify", "notify\u20dd", "name\u2163",
+  for (const name of ["\u0301notify", "_\u0301notify", "name\u2163",
                       "name\u{2ebf0}", "name\u1c89", "name😀"])
     assert.deepStrictEqual(errors("sys.io." + name + "('Ready')"), [], name);
+  assert.deepStrictEqual(errors("sys.io.notify\u20dd('Ready')").map(item => item.code), [syntax]);
   assert.strictEqual(parseSysCall('sys.io.notify("line\u2028break")').args, '"line\u2028break"');
   assert.strictEqual(parseSysCall('sys.io.notify("bad\\q")'), null);
   assert.strictEqual(parseSysCall("sys.io.notify('Ready') -> café"), null);
@@ -1070,8 +1081,8 @@ const SUBGRAPH_CASES_TEXT = String.raw`[
 {"id":"active_join_suppresses","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"subgraph_test","name":"Subgraph Test","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"A":{"next":["sync"]},"B":{"next":["sync"]},"sync":{}}},"functions":{"sync":{"step1":"RUN aisop.missing","join":{}}}}}],"standalone":true,"expected":[{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_TARGET","location":"/user/content/aisop/main/sync/functions/step1"}]},
 {"id":"inactive_join_keeps_call","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"subgraph_test","name":"Subgraph Test","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"A":{"next":["sync"]},"sync":{}}},"functions":{"sync":{"step1":"RUN aisop.missing","join":{}}}}}],"standalone":true,"expected":[{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_TARGET","location":"/user/content/aisop/main/sync/functions/step1"}]},
 {"id":"map_suppresses","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"subgraph_test","name":"Subgraph Test","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{}}},"functions":{"start":{"step1":"RUN aisop.missing","map":{"items_path":"items","iterator":"work"}},"work":{"step1":"Read the item"}}}}],"standalone":true,"expected":[{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_TARGET","location":"/user/content/aisop/main/start/functions/step1"}]},
-{"id":"suppressed_syntax_still_checked","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"subgraph_test","name":"Subgraph Test","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{}}},"functions":{"start":{"step1":"RUN aisop.missing trailing","map":{"iterator":"work"}},"work":{"step1":"Read"}}}}],"standalone":true,"expected":[{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_CALL_SYNTAX","location":"/user/content/functions/start/step1"}]},
-{"id":"delegate_map_conflict","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"subgraph_test","name":"Subgraph Test","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"delegate_to":"helper"}},"helper":{"done":{}}},"functions":{"start":{"map":{"iterator":"work"}},"work":{"step1":"Read"}}}}],"standalone":true,"expected":[{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_CONFLICT","location":"/user/content/aisop/main/start"}]},
+{"id":"suppressed_syntax_still_checked","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"subgraph_test","name":"Subgraph Test","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{}}},"functions":{"start":{"step1":"RUN aisop.missing trailing","map":{"items_path":"items","iterator":"work"}},"work":{"step1":"Read"}}}}],"standalone":true,"expected":[{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_CALL_SYNTAX","location":"/user/content/functions/start/step1"}]},
+{"id":"delegate_map_conflict","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"subgraph_test","name":"Subgraph Test","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"delegate_to":"helper"}},"helper":{"done":{}}},"functions":{"start":{"map":{"items_path":"items","iterator":"work"}},"work":{"step1":"Read"}}}}],"standalone":true,"expected":[{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_CONFLICT","location":"/user/content/aisop/main/start"}]},
 {"id":"shared_error_target_local","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"subgraph_test","name":"Subgraph Test","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"mstart":{"next":["same"]},"same":{},"recover":{}},"helper":{"same":{},"hend":{}}},"functions":{"mstart":{"step1":"RUN aisop.helper"},"same":{"on_error":{"default":"recover"}}}}}],"standalone":true,"expected":[{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_LOCAL_EDGE","location":"/user/content/aisop/helper/same/functions/on_error/default"}]},
 {"id":"self_call_cycle","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"subgraph_test","name":"Subgraph Test","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"delegate_to":"helper"}},"helper":{"hn":{}}},"functions":{"hn":{"step1":"RUN aisop.helper"}}}}],"standalone":true,"expected":[{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_CYCLE","location":"/user/content/aisop/helper/calls/helper"}]},
 {"id":"mutual_call_cycle","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"subgraph_test","name":"Subgraph Test","version":"1.0.0","flow_format":"jsonflow"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":{"start":{"delegate_to":"alpha"}},"alpha":{"a":{}},"beta":{"b":{}}},"functions":{"a":{"step1":"RUN aisop.beta"},"b":{"step1":"RUN aisop.alpha"}}}}],"standalone":true,"expected":[{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_CYCLE","location":"/user/content/aisop/alpha/calls/beta"},{"severity":"ERROR","code":"AISOP_E_SUBGRAPH_CYCLE","location":"/user/content/aisop/beta/calls/alpha"}]},
@@ -1376,6 +1387,59 @@ const ROUTE_CONFLICT_CASES_TEXT = String.raw`[
 {"id":"route_discard_incomplete_crlf","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\r\nstart --> left\r\nleft --> right\r\nstart -->|same| left\r\nstart -->|same| right --> left[unfinished"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["WARNING","AISOP_W_SUBGRAPH_PARSE_PARTIAL","/user/content/aisop/main/line/5"]],"routes":{"start":{"next":["left"],"branches":{"same":"left"}}}},
 {"id":"route_unused_warning","data":[{"role":"system","content":{"protocol":"AISOP V1.0.0","axiom_0":"Human_Sovereignty_and_Wellbeing","id":"route_test","name":"Route test","version":"1.0.0","flow_format":"mermaid"}},{"role":"user","content":{"instruction":"RUN aisop.main","aisop":{"main":"graph TD\nstart --> left\nleft --> right\nstart -->|same| left\nstart -->|same| right","helper":"graph TD\nhelper_node((End))"},"functions":{"start":{"step1":"Process the input."}}}}],"expected":[["WARNING","AISOP_W_SUBGRAPH_UNUSED","/user/content/aisop/helper"],["ERROR","AISOP_E_SUBGRAPH_ROUTE_CONFLICT","/user/content/aisop/main/line/5/node/start/branches/same"]]}
 ]`;
+
+
+const ROLE_WARNING_CASES_TEXT = String.raw`[
+{"id":"first_conflict","lines":["start[Work] --> done((End))","start{Choice}","start((Later))"],"warning":3,"node":{"name":"start","type":"end","next":["done"]},"expected":[["WARNING","AISOP_W_SUBGRAPH_ROLE_CONFLICT","/user/content/aisop/main/line/3/node/start","Mermaid node declarations give different roles or delegate targets"]]},
+{"id":"same_role","lines":["start[Work] --> done((End))","start[Second label]","start"],"node":{"name":"start","type":"process","next":["done"]},"expected":[]},
+{"id":"mixed_delegate","lines":["start[aisop.other] --> done((End))","start[Local]"],"graphs":{"other":"graph TD\nother_done((End))"},"warning":3,"node":{"name":"start","type":"process","next":["done"],"delegate_to":"other"},"expected":[["WARNING","AISOP_W_SUBGRAPH_ROLE_CONFLICT","/user/content/aisop/main/line/3/node/start","Mermaid node declarations give different roles or delegate targets"]]},
+{"id":"delegate_target","lines":["start[aisop.first]","start[aisop.other]"],"graphs":{"first":"graph TD\nfirst_done((End))","other":"graph TD\nother_done((End))"},"warning":3,"node":{"name":"start","type":"delegate","delegate_to":"other"},"expected":[["WARNING","AISOP_W_SUBGRAPH_UNUSED","/user/content/aisop/first","No valid local incoming call"],["WARNING","AISOP_W_SUBGRAPH_ROLE_CONFLICT","/user/content/aisop/main/line/3/node/start","Mermaid node declarations give different roles or delegate targets"]]},
+{"id":"same_delegate","lines":["start[aisop.other]","start[aisop.other]"],"graphs":{"other":"graph TD\nother_done((End))"},"node":{"name":"start","type":"delegate","delegate_to":"other"},"expected":[]},
+{"id":"skip_run_label","lines":["start[RUN aisop.other]","start{Choice}"],"error":2,"node":{"name":"start","type":"decision"},"expected":[["ERROR","AISOP_E_SUBGRAPH_CALL_SYNTAX","/user/content/aisop/main/line/2/node/start","RUN belongs in a function step, not a node label"]]},
+{"id":"skip_invalid_delegate","lines":["start[aisop.other()]","start{Choice}"],"error":2,"node":{"name":"start","type":"decision"},"expected":[["ERROR","AISOP_E_SUBGRAPH_CALL_SYNTAX","/user/content/aisop/main/line/2/node/start","Delegate label requires exactly aisop.<name>"]]},
+{"id":"partial_and_conflict","lines":["start[Work] --> done((End))","start[unfinished","start{Choice}"],"warning":4,"partial":3,"node":{"name":"start","type":"decision","next":["done"]},"expected":[["WARNING","AISOP_W_SUBGRAPH_PARSE_PARTIAL","/user/content/aisop/main/line/3","Unsupported Mermaid line"],["WARNING","AISOP_W_SUBGRAPH_ROLE_CONFLICT","/user/content/aisop/main/line/4/node/start","Mermaid node declarations give different roles or delegate targets"]]},
+{"id":"other_graph","lines":["start[Work]","start"],"graphs":{"other":"graph TD\nstart{Choice}"},"node":{"name":"start","type":"process"},"expected":[["WARNING","AISOP_W_SUBGRAPH_UNUSED","/user/content/aisop/other","No valid local incoming call"]]}
+]`;
+
+function test_mermaid_role_warning() {
+  const fs = require("fs"), os = require("os");
+  const {check} = require("./flow_runtime");
+  const cases = JSON.parse(ROLE_WARNING_CASES_TEXT);
+  for (const testCase of cases) {
+    const data = [
+      {role: "system", content: {
+        protocol: "AISOP V1.0.0", axiom_0: "Human_Sovereignty_and_Wellbeing",
+        id: "role_cases", name: "Role cases", version: "1.0.0", flow_format: "mermaid",
+      }},
+      {role: "user", content: {
+        instruction: "RUN aisop.main",
+        aisop: {main: ["graph TD", ...testCase.lines].join("\n"), ...testCase.graphs},
+        functions: {},
+      }},
+    ];
+    const view = listNodes(data).find(node => node.name === "start");
+    assert.deepStrictEqual(view, testCase.node, testCase.id);
+    for (const strictSysCalls of [false, true]) {
+      const options = {strictSysCalls};
+      const diagnostics = check(data, null, false, options).map(({severity, code, location, message}) =>
+        [severity, code, location, message]);
+      assert.deepStrictEqual(diagnostics, testCase.expected, testCase.id);
+      if (!testCase.error) {
+        validate(data, options);
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), "aisop-role-"));
+        const filename = path.join(directory, "roles.aisop.json");
+        try {
+          fs.writeFileSync(filename, JSON.stringify(data));
+          assert.deepStrictEqual(load(filename, options), data, testCase.id);
+        } finally {
+          fs.unlinkSync(filename);
+          fs.rmdirSync(directory);
+        }
+      }
+    }
+  }
+  console.log(`  [PASS] Mermaid role warnings: ${cases.length} paired cases`);
+}
 
 function test_mermaid_route_conflicts() {
   const fs = require("fs");
@@ -2054,9 +2118,36 @@ function test_stage3_static_contract() {
     {output_mapping: "result", step1: "Produce a business result"},
     {output_mapping: "result", execute_mode: "agent"},
     {output_mapping: "result", context_filter: {include: ["dynamic.path"]}},
-    {output_mapping: "result", context_filter: {include: ["a"], exclude: ["b"]}},
+    {context_filter: {}},
+    {context_filter: {include: []}},
+    {context_filter: {exclude: []}},
   ]) assert.deepStrictEqual(check(program(fn)), [], JSON.stringify(fn));
 
+  const filterError = {
+    severity: "ERROR", code: "AISOP_E_SUBGRAPH_SHAPE", location: prefix + "/context_filter",
+    message: "context_filter cannot contain both include and exclude",
+  };
+  for (const options of [
+    {include: ["a"], exclude: ["b"]},
+    {exclude: [], include: []},
+  ]) {
+    const invalidFilter = program({output_mapping: "result", context_filter: options});
+    assert.deepStrictEqual(check(invalidFilter), [filterError]);
+    assert.deepStrictEqual(check(invalidFilter, null, false, {strictSysCalls: true}), [filterError]);
+  }
+
+  const unreferenced = program({});
+  unreferenced[1].content.functions.unused = {
+    context_filter: {include: [], exclude: []},
+    step1: 42,
+  };
+  assert.deepStrictEqual(check(unreferenced), [
+    {...filterError, location: "/user/content/functions/unused/context_filter"},
+    {
+      severity: "ERROR", code: "AISOP_E_SUBGRAPH_STEP_VALUE",
+      location: "/user/content/functions/unused/step1", message: "Expected a nonempty string step",
+    },
+  ]);
 
   const mapped = program({output_mapping: "result", map: {items_path: "state.items", iterator: "item"}});
   mapped[1].content.functions.item = {step1: "Process the current item"};
@@ -2091,11 +2182,379 @@ function test_stage3_static_contract() {
   assert.deepStrictEqual(check(hostAccessor), []);
   assert.strictEqual(reads, 1);
 
+  const hostFilter = new Proxy({include: [], exclude: []}, {
+    getOwnPropertyDescriptor() { throw new Error("Host filter key inspected by the checker"); },
+  });
+  assert.deepStrictEqual(check(program({context_filter: hostFilter})), []);
+  const revokedFilter = Proxy.revocable({include: [], exclude: []}, {});
+  revokedFilter.revoke();
+  assert.deepStrictEqual(check(program({context_filter: revokedFilter.proxy})), []);
+
   assert.deepStrictEqual(SYS_ERROR_TYPES, new Set([
     "confirm_rejected", "confirm_timeout", "assertion_error", "command_error",
     "command_timeout", "io_error", "input_unavailable",
   ]));
   console.log("  [PASS] stage three: provable binding warnings and sys-only error set");
+}
+
+function reservedNodeWarning(graph, node, key) {
+  return {
+    severity: "WARNING", code: "AISOP_W_SUBGRAPH_NODE_RESERVED_KEY",
+    location: "/user/content/aisop/" + graph + "/" + node + "/" + key,
+    message: key + " belongs in the function definition",
+  };
+}
+
+function test_function_outer_config_shapes() {
+  const fs = require("node:fs");
+  const os = require("node:os");
+
+  function program(fn) {
+    const fixture = JSON.parse(JSON.stringify(SUBGRAPH_CASES[0].data));
+    fixture[1].content.aisop = {main: {start: {}}};
+    fixture[1].content.functions = {start: fn};
+    return fixture;
+  }
+
+  function diagnostic(field, message, functionName = "start", code = "SHAPE") {
+    return {
+      severity: "ERROR",
+      code: "AISOP_E_SUBGRAPH_" + code,
+      location: "/user/content/functions/" + functionName + "/" + field,
+      message,
+    };
+  }
+
+  const messages = {
+    output_mapping: "Expected string key",
+    constraints: "Expected string or array",
+    retry_policy: "Expected configuration object",
+    context_filter: "Expected configuration object",
+  };
+  const cases = [
+    [program({}), []],
+    [program({constraints: "Preserve the original"}), []],
+    [program({
+      output_mapping: "result",
+      constraints: [false],
+      retry_policy: {max_attempts: 1, extra: "host determines"},
+      context_filter: {include: []},
+      step1: "Produce an explicit result",
+    }), []],
+  ];
+  const invalidValues = {
+    output_mapping: [null, 42],
+    constraints: [null, {}],
+    retry_policy: [null, []],
+    context_filter: [null, ["include", "exclude"]],
+  };
+  for (const [field, values] of Object.entries(invalidValues)) {
+    for (const value of values) {
+      cases.push([program({[field]: value}), [diagnostic(field, messages[field])]]);
+    }
+  }
+
+  const wrongOuterTypes = {output_mapping: false, constraints: 42, retry_policy: [], context_filter: "all"};
+  const unused = program({join: null});
+  unused[1].content.functions.unused = {...wrongOuterTypes, step1: false};
+  cases.push([unused, [
+    diagnostic("join", "Expected configuration object"),
+    ...["constraints", "context_filter", "output_mapping", "retry_policy"]
+      .map(field => diagnostic(field, messages[field], "unused")),
+    diagnostic("step1", "Expected a nonempty string step", "unused", "STEP_VALUE"),
+  ]]);
+  const unusedValid = program({});
+  unusedValid[1].content.functions.unused = {constraints: [], context_filter: {}};
+  cases.push([unusedValid, []]);
+
+  const filterAndRetry = program({context_filter: {include: [], exclude: []}, retry_policy: null});
+  cases.push([filterAndRetry, [
+    diagnostic("context_filter", "context_filter cannot contain both include and exclude"),
+    diagnostic("retry_policy", messages.retry_policy),
+  ]]);
+
+  const nodeOnly = program({});
+  Object.assign(nodeOnly[1].content.aisop.main.start, wrongOuterTypes);
+  const nodeFields = Object.keys(wrongOuterTypes).sort();
+  cases.push([nodeOnly, nodeFields.map(key => reservedNodeWarning("main", "start", key))]);
+
+  const hybrid = JSON.parse(JSON.stringify(MIXED_FLOW));
+  Object.assign(hybrid[1].content.aisop.sub.check, wrongOuterTypes);
+  cases.push([hybrid, nodeFields.map(key => reservedNodeWarning("sub", "check", key))]);
+
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "aisop-outer-shapes-"));
+  try {
+    const file = path.join(directory, "case.aisop.json");
+    for (const [fixture, expected] of cases) {
+      fs.writeFileSync(file, JSON.stringify(fixture), "utf8");
+      for (const strictSysCalls of [false, true]) {
+        const options = {strictSysCalls};
+        assert.deepStrictEqual(check(fixture, null, false, options), expected, JSON.stringify(fixture));
+        const first = expected.find(item => item.severity === "ERROR");
+        if (!first) {
+          assert.doesNotThrow(() => validate(fixture, options));
+          assert.deepStrictEqual(load(file, options), fixture);
+          continue;
+        }
+        const {code, location, message} = first;
+        const firstError = code + " at " + location + ": " + message;
+        assert.throws(() => validate(fixture, options), {message: firstError});
+        assert.throws(() => load(file, options), {message: firstError});
+      }
+    }
+  } finally {
+    fs.rmSync(directory, {recursive: true, force: true});
+  }
+  console.log("  [PASS] function configuration outer types and diagnostic order");
+}
+
+function test_unplaced_declared_error_handler_types() {
+  const fs = require("node:fs");
+  const os = require("node:os");
+
+  function fixture(on_error, placed = false) {
+    const program = JSON.parse(JSON.stringify(SUBGRAPH_CASES[0].data));
+    program[1].content.functions = {[placed ? "start" : "helper"]: {on_error}};
+    return program;
+  }
+
+  function shape(location) {
+    return {severity: "ERROR", code: "AISOP_E_SUBGRAPH_SHAPE", location, message: "Expected target name"};
+  }
+
+  function localEdge(location) {
+    return {severity: "ERROR", code: "AISOP_E_SUBGRAPH_LOCAL_EDGE", location,
+      message: "Target is not in the current graph"};
+  }
+
+  const target = "/user/content/functions/helper/on_error/";
+  const placed = "/user/content/aisop/main/start/functions/on_error/";
+  const declared = [...SYS_ERROR_TYPES, "default", "subgraph_not_found", "output_mapping_error", "join_merge_conflict"].sort();
+  const cases = [
+    [fixture(Object.fromEntries(declared.map(name => [name, null]))), declared.map(name => shape(target + name))],
+    [fixture(Object.fromEntries(declared.map(name => [name, "other"]))), []],
+    [fixture({}), []],
+    [fixture({retry: 1, circuit_breaker: true, error_types: {}}), []],
+    [fixture({retry: 1}, true), [shape(placed + "retry")]],
+    [fixture({default: false}, true), [shape(placed + "default")]],
+    [fixture({default: []}), [shape(target + "default")]],
+    [fixture({default: "missing"}, true), [localEdge(placed + "default")]],
+  ];
+  const legacyNode = fixture({});
+  legacyNode[1].content.aisop.main.start.on_error = {default: null};
+  cases.push([legacyNode, [reservedNodeWarning("main", "start", "on_error")]]);
+
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "aisop-error-target-types-"));
+  try {
+    const file = path.join(directory, "case.aisop.json");
+    for (const [program, expected] of cases) {
+      fs.writeFileSync(file, JSON.stringify(program), "utf8");
+      const resolverCalls = [];
+      for (const strictSysCalls of [false, true]) {
+        const options = {strictSysCalls};
+        assert.deepStrictEqual(check(program, value => resolverCalls.push(value), false, options), expected);
+        const error = expected.find(item => item.severity === "ERROR");
+        if (!error) {
+          assert.doesNotThrow(() => validate(program, options));
+          assert.deepStrictEqual(load(file, options), program);
+          continue;
+        }
+        const {code, location, message} = error;
+        const first = {message: code + " at " + location + ": " + message};
+        assert.throws(() => validate(program, options), first);
+        assert.throws(() => load(file, options), first);
+      }
+      assert.deepStrictEqual(resolverCalls, []);
+    }
+  } finally {
+    fs.rmSync(directory, {recursive: true, force: true});
+  }
+  console.log("  [PASS] subgraphs: declared on_error target shapes");
+}
+
+
+function test_map_and_retry_member_types() {
+  const fs = require("node:fs");
+  const os = require("node:os");
+
+  function fixture(config) {
+    const program = JSON.parse(JSON.stringify(SUBGRAPH_CASES[0].data));
+    program[1].content.functions = {start: config, item: {}};
+    return program;
+  }
+
+  function mapped(members = {}) {
+    return {items_path: "state.items", iterator: "item", ...members};
+  }
+
+  function diagnostic(memberPath, message = "Expected listed member type") {
+    return {severity: "ERROR", code: "AISOP_E_SUBGRAPH_SHAPE",
+      location: "/user/content/functions/" + memberPath, message};
+  }
+
+  const aboveLimit = "Expected concurrency not greater than 10";
+  const cases = [
+    [fixture({}), []],
+    [fixture({map: mapped(), retry_policy: {max_attempts: 1}}), []],
+    [fixture({map: mapped({concurrency: 0})}), []],
+    [fixture({map: mapped({concurrency: 9.5})}), []],
+    [fixture({map: mapped({concurrency: 10})}), []],
+    [fixture({map: mapped({concurrency: 10.000000000000002, iterator: "absent"})}), [
+      diagnostic("start/map/concurrency", aboveLimit),
+      diagnostic("start/map/iterator", "Iterator function is not declared"),
+    ]],
+    [fixture({map: mapped({concurrency: "11"})}), [diagnostic("start/map/concurrency")]],
+    [fixture({map: mapped({concurrency: 1.5, max_items: 0, on_item_error: "collect"}),
+      retry_policy: {max_attempts: 2.5, backoff_factor: 0.5, correction_prompt: "try again",
+        jitter: true, extra: null}}), []],
+    [fixture({map: mapped({concurrency: -1, on_item_error: "custom"}), retry_policy: {max_attempts: 0}}), []],
+    [fixture({map: mapped({concurrency: false, max_items: "3", on_item_error: null})}), [
+      diagnostic("start/map/concurrency"), diagnostic("start/map/max_items"),
+      diagnostic("start/map/on_item_error"),
+    ]],
+    [fixture({retry_policy: {}}), [diagnostic("start/retry_policy/max_attempts")]],
+    [fixture({retry_policy: {max_attempts: null, correction_prompt: {}, backoff_factor: true, jitter: 1}}), [
+      diagnostic("start/retry_policy/backoff_factor"), diagnostic("start/retry_policy/correction_prompt"),
+      diagnostic("start/retry_policy/jitter"), diagnostic("start/retry_policy/max_attempts"),
+    ]],
+    [fixture({map: mapped({iterator: "absent", max_items: []})}), [
+      diagnostic("start/map/iterator", "Iterator function is not declared"),
+      diagnostic("start/map/max_items"),
+    ]],
+    [fixture({map: false, retry_policy: []}), [
+      diagnostic("start/map", "Expected configuration object"),
+      diagnostic("start/retry_policy", "Expected configuration object"),
+    ]],
+  ];
+  const unused = fixture({});
+  unused[1].content.functions.unused = {retry_policy: {max_attempts: 1, jitter: null}};
+  cases.push([unused, [diagnostic("unused/retry_policy/jitter")]]);
+  const unusedMap = fixture({});
+  unusedMap[1].content.functions.unused = {map: mapped({concurrency: 11})};
+  cases.push([unusedMap, [diagnostic("unused/map/concurrency", aboveLimit)]]);
+  const node = fixture({});
+  Object.assign(node[1].content.aisop.main.start, {map: {concurrency: 11, max_items: []}, retry_policy: {}});
+  cases.push([node, ["map", "retry_policy"].map(key => reservedNodeWarning("main", "start", key))]);
+
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "aisop-map-retry-"));
+  try {
+    const file = path.join(directory, "case.aisop.json");
+    for (const [program, expected] of cases) {
+      fs.writeFileSync(file, JSON.stringify(program), "utf8");
+      for (const strictSysCalls of [false, true]) {
+        const options = {strictSysCalls};
+        assert.deepStrictEqual(check(program, null, false, options), expected);
+        const error = expected.find(item => item.severity === "ERROR");
+        if (!error) {
+          assert.doesNotThrow(() => validate(program, options));
+          assert.deepStrictEqual(load(file, options), program);
+          continue;
+        }
+        const {code, location, message} = error;
+        const first = {message: code + " at " + location + ": " + message};
+        assert.throws(() => validate(program, options), first);
+        assert.throws(() => load(file, options), first);
+      }
+    }
+  } finally {
+    fs.rmSync(directory, {recursive: true, force: true});
+  }
+  const accessorMap = mapped();
+  Object.defineProperty(accessorMap, "concurrency", {
+    get() { throw new Error("Unexpected host getter during the shape check"); },
+  });
+  assert.deepStrictEqual(check(fixture({map: accessorMap})), []);
+  console.log("  [PASS] subgraphs: declared map and retry member types");
+}
+
+
+function test_function_declared_member_shapes() {
+  const fs = require("node:fs");
+  const os = require("node:os");
+
+  function fixture(fn) {
+    const program = JSON.parse(JSON.stringify(SUBGRAPH_CASES[0].data));
+    program[1].content.aisop = {main: {start: {}}};
+    program[1].content.functions = {start: fn};
+    return program;
+  }
+
+  function diagnostic(memberPath, message = "Expected listed member type") {
+    return {
+      severity: "ERROR", code: "AISOP_E_SUBGRAPH_SHAPE",
+      location: "/user/content/functions/" + memberPath, message,
+    };
+  }
+
+  const cases = [
+    [fixture({join: {}, context_filter: {}}), []],
+    [fixture({
+      join: {merge_strategy: "custom", timeout_seconds: -0.25, extra: null},
+      context_filter: {include: [], extra: null},
+    }), []],
+    [fixture({context_filter: {exclude: []}}), []],
+    [fixture({join: {timeout_seconds: 0}}), []],
+    [fixture({join: {merge_strategy: 1, timeout_seconds: false}}), [
+      diagnostic("start/join/merge_strategy"),
+      diagnostic("start/join/timeout_seconds"),
+    ]],
+    [fixture({join: {merge_strategy: null, timeout_seconds: "3"}}), [
+      diagnostic("start/join/merge_strategy"),
+      diagnostic("start/join/timeout_seconds"),
+    ]],
+    [fixture({context_filter: {include: null}}), [diagnostic("start/context_filter/include")]],
+    [fixture({context_filter: {exclude: ["valid", 1]}}), [diagnostic("start/context_filter/exclude")]],
+    [fixture({context_filter: {include: [null], exclude: "invalid"}}), [
+      diagnostic("start/context_filter", "context_filter cannot contain both include and exclude"),
+      diagnostic("start/context_filter/exclude"),
+      diagnostic("start/context_filter/include"),
+    ]],
+    [fixture({context_filter: {include: [], exclude: []}}), [
+      diagnostic("start/context_filter", "context_filter cannot contain both include and exclude"),
+    ]],
+    [fixture({join: [], context_filter: []}), [
+      diagnostic("start/context_filter", "Expected configuration object"),
+      diagnostic("start/join", "Expected configuration object"),
+    ]],
+  ];
+  const unused = fixture({});
+  unused[1].content.functions.unused = {context_filter: {include: [true]}};
+  cases.push([unused, [diagnostic("unused/context_filter/include")]]);
+  const node = fixture({});
+  node[1].content.aisop.main.start.context_filter = {include: null};
+  cases.push([node, [reservedNodeWarning("main", "start", "context_filter")]]);
+
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "aisop-listed-config-"));
+  try {
+    const file = path.join(directory, "case.aisop.json");
+    for (const [program, expected] of cases) {
+      fs.writeFileSync(file, JSON.stringify(program), "utf8");
+      for (const strictSysCalls of [false, true]) {
+        const options = {strictSysCalls};
+        assert.deepStrictEqual(check(program, null, false, options), expected);
+        const first = expected.find(item => item.severity === "ERROR");
+        if (!first) {
+          assert.doesNotThrow(() => validate(program, options));
+          assert.deepStrictEqual(load(file, options), program);
+          continue;
+        }
+        const {code, location, message} = first;
+        const firstError = code + " at " + location + ": " + message;
+        assert.throws(() => validate(program, options), {message: firstError});
+        assert.throws(() => load(file, options), {message: firstError});
+      }
+    }
+  } finally {
+    fs.rmSync(directory, {recursive: true, force: true});
+  }
+
+  const join = Object.create({merge_strategy: null});
+  Object.defineProperty(join, "timeout_seconds", {get: undefined});
+  const include = [];
+  Object.defineProperty(include, "0", {get: undefined});
+  assert.deepStrictEqual(check(fixture({join, context_filter: {include}})), []);
+  assert.deepStrictEqual(check(fixture({context_filter: {include: new Proxy([], {})}})), []);
+  console.log("  [PASS] function configuration declared members and diagnostic order");
 }
 
 function test_diagnostic_order() {
@@ -2223,21 +2682,60 @@ function test_entry_and_map_iterator_contract() {
   for (const config of [null, [], "item"]) {
     assertInvalid(mapProgram(config), mapLocation, "Expected configuration object");
   }
-  assertInvalid(mapProgram({}), iteratorLocation, "Expected iterator function name");
+  assertInvalid(mapProgram({items_path: "items"}), iteratorLocation, "Expected iterator function name");
   for (const iterator of [null, 7, ["item"], {name: "item"}, "", " item", "item ", "item-name", "3item"]) {
-    assertInvalid(mapProgram({iterator}), iteratorLocation, "Expected iterator function name");
+    assertInvalid(mapProgram({iterator, items_path: "items"}), iteratorLocation, "Expected iterator function name");
   }
   for (const iterator of ["missing", "constructor", "toString", "__proto__"]) {
-    assertInvalid(mapProgram({iterator}), iteratorLocation, "Iterator function is not declared");
+    assertInvalid(mapProgram({iterator, items_path: "items"}), iteratorLocation, "Iterator function is not declared");
   }
   for (const iterator of ["item", "constructor", "toString", "__proto__"]) {
-    const data = mapProgram({iterator, items_path: 42});
+    const data = mapProgram({iterator, items_path: "items"});
     Object.defineProperty(data[1].content.functions, iterator, {enumerable: true, value: {}});
     assert.deepStrictEqual(check(data), []);
     assert.doesNotThrow(() => validate(data));
   }
 
-  const badLocalStep = mapProgram({iterator: "missing"});
+  const itemsPathLocation = mapLocation + "/items_path";
+  const itemsPathMessage = "Expected items_path string";
+  const missingItemsPath = mapProgram({iterator: "work"});
+  const malformedItemsPaths = [
+    missingItemsPath,
+    ...[null, 42, true, [], {}].map(value => mapProgram({iterator: "work", items_path: value})),
+  ];
+  for (const data of malformedItemsPaths) {
+    data[1].content.functions.work = {};
+    assertInvalid(data, itemsPathLocation, itemsPathMessage);
+    assert.deepStrictEqual(check(data, null, false, {strictSysCalls: true}), check(data));
+  }
+  for (const value of ["", "items", "state.items", "current_item.children", "$.items", "null"]) {
+    const data = mapProgram({iterator: "work", items_path: value});
+    data[1].content.functions.work = {};
+    assert.deepStrictEqual(check(data), []);
+    assert.deepStrictEqual(check(data, null, false, {strictSysCalls: true}), []);
+  }
+
+  const bothMissing = check(mapProgram({}));
+  assert.deepStrictEqual(bothMissing.map(issue => [issue.location, issue.message]), [
+    [itemsPathLocation, itemsPathMessage],
+    [iteratorLocation, "Expected iterator function name"],
+  ]);
+
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "aisop-items-path-"));
+  try {
+    const fileName = path.join(directory, "map.aisop.json");
+    fs.writeFileSync(fileName, JSON.stringify(missingItemsPath), "utf8");
+    for (const strictSysCalls of [false, true]) {
+      assert.throws(() => load(fileName, {strictSysCalls}), error =>
+        error.message === "AISOP_E_SUBGRAPH_SHAPE at " + itemsPathLocation + ": " + itemsPathMessage);
+    }
+  } finally {
+    fs.rmSync(directory, {recursive: true, force: true});
+  }
+
+  const badLocalStep = mapProgram({iterator: "missing", items_path: "items"});
   badLocalStep[1].content.functions.start.step1 = "RUN aisop.main";
   assert.deepStrictEqual(check(badLocalStep).map(issue => [issue.severity, issue.code, issue.location]), [
     ["ERROR", "AISOP_E_SUBGRAPH_CALL_MAIN", "/user/content/aisop/main/start/functions/step1"],
@@ -2253,9 +2751,595 @@ function test_entry_and_map_iterator_contract() {
   console.log("  [PASS] subgraphs: top-level instruction and declared map iterator");
 }
 
+
+function test_mermaid_ordinary_edge_order() {
+  const {check} = require("./flow_runtime");
+  const graph = `graph TD
+__proto__ --> d0 & d1 & d0 & d2 & d3 & d4 & d5 & d6
+__proto__ --> d3 & constructor & toString & d6
+other & other & fresh --> d2 & d0 & d1 & d0 & d3 & d4 & d5 & d6
+__proto__ --> d0 & d8
+other --> constructor
+`;
+  assert.deepStrictEqual(parseMermaid(graph), {
+    nodes: {
+      ["__proto__"]: {next: ["d0", "d1", "d2", "d3", "d4", "d5", "d6", "constructor", "toString", "d8"]},
+      ...Object.fromEntries(Array.from({length: 7}, (_, i) => [`d${i}`, {}])),
+      constructor: {}, toString: {},
+      other: {next: ["d2", "d0", "d1", "d3", "d4", "d5", "d6", "constructor"]},
+      fresh: {next: ["d2", "d0", "d1", "d3", "d4", "d5", "d6"]},
+      d8: {},
+    },
+    node_types: {},
+    node_labels: {},
+  });
+  // A fixed-size graph checks complete ordered adjacency without machine-specific timing.
+  const sources = Array.from({length: 64}, (_, i) => `source_${i}`);
+  const targets = Array.from({length: 128}, (_, i) => `target_${i}`);
+  const row = `${sources.join(" & ")} --> ${targets.join(" & ")}`;
+  const large = `graph TD\n${row}\n${row}`;
+  const expected = Object.fromEntries([
+    ...sources.map(source => [source, {next: targets}]), ...targets.map(target => [target, {}]),
+  ]);
+  const parsed = parseMermaid(large);
+  assert.deepStrictEqual(parsed, {nodes: expected, node_types: {}, node_labels: {}});
+  assert.deepStrictEqual(Object.keys(parsed.nodes), [...sources, ...targets]);
+  assert.notStrictEqual(parsed.nodes[sources[0]].next, parsed.nodes[sources[1]].next);
+  const program = JSON.parse(JSON.stringify(SIMPLE_FLOW));
+  program[1].content.aisop.main = large;
+  program[1].content.functions = {};
+  assert.deepStrictEqual(check(program), []);
+  console.log("  [PASS] Mermaid ordinary edge order, deduplication, and grouped graph");
+}
+
+function test_json_flow_execute_mode_placement() {
+  const {check} = require("./flow_runtime");
+  const program = JSON.parse(JSON.stringify(SUBGRAPH_CASES[0].data));
+  const content = program[1].content;
+  content.aisop = {main: {start: {next: ["done"], execute_mode: "agent"}, done: {}}};
+  content.functions = {start: {step1: "Explain the result"}};
+  const warning = [{
+    severity: "WARNING", code: "AISOP_W_SUBGRAPH_NODE_EXECUTE_MODE",
+    location: "/user/content/aisop/main/start/execute_mode",
+    message: "execute_mode belongs in the function definition",
+  }];
+  assert.deepStrictEqual(check(program), warning);
+  assert.deepStrictEqual(check(program, null, false, {strictSysCalls: true}), warning);
+  assert.doesNotThrow(() => validate(program));
+
+  content.functions.start.execute_mode = content.aisop.main.start.execute_mode;
+  delete content.aisop.main.start.execute_mode;
+  assert.deepStrictEqual(check(program), []);
+  assert.doesNotThrow(() => validate(program));
+  console.log("  [PASS] JSON Flow node execute_mode warns without rejecting the graph");
+}
+
+function test_strict_sys_call_checks() {
+  const {check} = require("./flow_runtime");
+  const {spawnSync} = require("node:child_process");
+  const fs = require("node:fs");
+  const os = require("node:os");
+
+  const program = load(path.join(__dirname, "example.aisop.json"));
+  const body = program[1].content.functions.greet;
+  const location = "/user/content/functions/greet/";
+  const syntax = "AISOP_E_SUBGRAPH_CALL_SYNTAX";
+  const timeout = "AISOP_E_SYS_CONFIRM_TIMEOUT_VALUE";
+  const syntaxMessage = "Expected one whole sys call with valid syntax";
+  const numberMessage = "Expected a numeric sys.io.confirm timeout";
+  const rangeMessage = "Expected a finite sys.io.confirm timeout in seconds with 0 < timeout <= 9007199254740991";
+  const options = {strictSysCalls: true};
+  const issue = (step, code, message) => ({severity: "ERROR", code, location: location + step, message});
+  const valid = [
+    "sys.io.notify('ready') -> _result2",
+    "sys.io.confirm('ready', options=['a','a']) -> choice",
+    "sys.io.select('Env', options=['dev','dev']) -> env",
+    "sys.io.confirm('ready', options=[]) -> choice",
+    "sys.io.select('Env', options=[]) -> env",
+    "sys.io.notify('ready', __proto__=true, constructor=false, Message='a', message='b')",
+    "sys.io.confirm('ready')",
+    "sys.io.confirm('ready', timeout=delay)",
+    "sys.io.confirm('ready', timeout=delay + 1)",
+    "sys.io.confirm('ready', timeout=0.01)",
+    "sys.io.confirm('ready', timeout=9007199254740991)",
+    "sys.io.confirm('ready', timeout=9007199254740991.1)",
+    "sys.io.notify('ready',)",
+    "sys.io.confirm('ok?', timeout=15,)",
+    "sys.io.notify(['a',,'b'])",
+    "sys.io.notify(=1)",
+    "sys.io.notify('ready', cfg.flag=1)",
+    "sys.io.notify('ready'\u00a0'again')",
+    "sys.io.confirm('ready', timeout==1)",
+    "sys.io.confirm('ready', timeout=cfg.delay)",
+    "sys.io.confirm('ready', timeout\u00a0=\u00a00)",
+    "sys.io.confirm('ready', timeout=1, timeout=cfg.delay)",
+    'sys.io.notify("line\u2028break")',
+    "sys.io.nofity 'ready'",
+  ];
+  const mismatchedDelimiter = "sys.io.notify(['ready')";
+  const malformed = [
+    "sys.io.notify('ready') -> café",
+    "sys.io.notify('ready') -> 2result",
+    "sys.io.notify('ready') -> null",
+    "sys.io.notify(,'ready')",
+    "sys.io.notify('ready',,'again')",
+    "sys.io.notify('ready' 'again')",
+    "sys.io.notify('ready', message=)",
+    "sys.io.notify('ready', message=first, message=second)",
+    "sys.io.notify('ready', __proto__=first, __proto__=second)",
+    "sys.io.confirm('ready', timeout=0, timeout=1)",
+    "sys.io.confirm('ready', timeout=)",
+    "sys.io.notify('ready') -> true",
+    "sys.io.notify('ready') -> false",
+    "sys.io.notify('ready') -> a.b",
+    "sys.io.notify(alpha\u2028beta)",
+    "sys.io.notify(alpha\u2029beta)",
+    "sys.io.notify([alpha\u2028beta])",
+    "sys.io.notify({x: alpha\u2029beta})",
+  ];
+  const cases = [
+    ...valid.map(step => [step, []]),
+    ...malformed.map(step => [step, [issue("step1", syntax, syntaxMessage)]]),
+    ...["null", "false", "'1'", "[1]"].map(argument => [
+      `sys.io.confirm('ready', timeout=${argument})`, [issue("step1", timeout, numberMessage)],
+    ]),
+    ...["0", "-1", "1e999", "1e-999", "9007199254740991.5", "9007199254740992"].map(argument => [
+      `sys.io.confirm('ready', timeout=${argument})`, [issue("step1", timeout, rangeMessage)],
+    ]),
+  ];
+  cases.push(["sys.io.confirm(cfg.question, timeout=0)", [issue("step1", timeout, rangeMessage)]]);
+  for (const [step, expected] of cases) {
+    body.step1 = step;
+    assert.deepStrictEqual(check(program), [], step);
+    assert.deepStrictEqual(check(program, null, false, options), expected, step);
+  }
+  const wholeCallErrors = [
+    "sys.io.notify('ready') ->",
+    "sys.io.notify('ready') -> result note",
+    "sys.io.notify",
+    "sys.io.notify 'ready'",
+    "sys.io.notify is used later",
+    "sys.io.notify('ready'",
+    mismatchedDelimiter,
+    "sys.io.notify('ready') result",
+    "sys.io.confirm('Deploy?', options=['a', 'b')",
+    "sys.io.confirm('ok') (please)",
+    "sys.io.confirm('ok') -> result note",
+  ];
+  for (const step of wholeCallErrors) {
+    body.step1 = step;
+    const expected = [issue("step1", syntax, syntaxMessage)];
+    assert.deepStrictEqual(check(program), expected, step);
+    assert.deepStrictEqual(check(program, null, false, options), expected, step);
+  }
+  assert.strictEqual(parseSysCall(malformed[0]), null);
+  assert.strictEqual(parseSysCall(mismatchedDelimiter).valid, true);
+
+  body.step3 = "sys.io.confirm('ready', timeout=0, timeout=1)";
+  body.step2 = "sys.io.confirm('ready', timeout=0)";
+  body.step1 = "sys.io.notify('ready') -> null";
+  const expected = [issue("step1", syntax, syntaxMessage), issue("step2", timeout, rangeMessage),
+                    issue("step3", syntax, syntaxMessage)];
+  assert.deepStrictEqual(check(program), []);
+  assert.deepStrictEqual(check(program, null, false, options), expected);
+  assert.throws(() => validate(program, options), error => error.message === `${syntax} at ${location}step1: ${syntaxMessage}`);
+
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "aisop-strict-cli-"));
+  try {
+    const file = path.join(directory, "program.aisop.json");
+    fs.writeFileSync(file, JSON.stringify(program), "utf8");
+    const cli = path.join(__dirname, "run.js");
+    const normal = spawnSync(process.execPath, [cli, file], {encoding: "utf8", timeout: 30_000});
+    const strict = spawnSync(process.execPath, [cli, "--strict-sys-calls", file, "--prompt"],
+                             {encoding: "utf8", timeout: 30_000});
+    assert.ifError(normal.error);
+    assert.ifError(strict.error);
+    assert.strictEqual(normal.status, 0);
+    assert(normal.stdout && !normal.stderr);
+    assert(strict.status !== null && strict.status !== 0 && !strict.stdout);
+    assert(strict.stderr.includes(`${syntax} at ${location}step1`));
+    body.step1 = "sys.io.confirm('ok') ->";
+    fs.writeFileSync(file, JSON.stringify(program), "utf8");
+    for (const argv of [[cli, file], [cli, "--strict-sys-calls", file]]) {
+      const malformedCall = spawnSync(process.execPath, argv, {encoding: "utf8", timeout: 30_000});
+      assert.ifError(malformedCall.error);
+      assert.strictEqual(malformedCall.status, 1);
+      assert.strictEqual(malformedCall.stdout, "");
+      assert(malformedCall.stderr.includes(syntax + " at " + location + "step1: " + syntaxMessage));
+    }
+  } finally {
+    fs.unlinkSync(path.join(directory, "program.aisop.json"));
+    fs.rmdirSync(directory);
+  }
+  console.log("  [PASS] opt-in strict SYS calls, timeout diagnostics, and CLI gate");
+}
+
+function test_strict_sys_call_priority() {
+  const {check} = require("./flow_runtime");
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const location = "/user/content/functions/greet/step1";
+  const syntax = "AISOP_E_SUBGRAPH_CALL_SYNTAX";
+  const timeout = "AISOP_E_SYS_CONFIRM_TIMEOUT_VALUE";
+  const runMessage = "Expected one whole RUN step";
+  const sysMessage = "Expected one whole sys call with valid syntax";
+  const rangeMessage = "Expected a finite sys.io.confirm timeout in seconds with 0 < timeout <= 9007199254740991";
+  const options = {strictSysCalls: true};
+
+  function error(code, message, pointer = location) {
+    return {severity: "ERROR", code, location: pointer, message};
+  }
+
+  function withStep(step) {
+    const program = load(path.join(__dirname, "example.aisop.json"));
+    program[1].content.functions.greet.step1 = step;
+    return program;
+  }
+
+  function expect(program, normal, strict) {
+    assert.deepStrictEqual(check(program), normal);
+    assert.deepStrictEqual(check(program, null, false, options), strict);
+  }
+
+  const runError = error(syntax, runMessage);
+  const sysError = error(syntax, sysMessage);
+  const timeoutError = error(timeout, rangeMessage);
+  expect(withStep("sys.io.notify('Ready'); RUN aisop.helper"), [sysError], [sysError]);
+  expect(withStep("sys.io.notify('Ready') RUN aisop.helper\ufeff"), [sysError], [sysError]);
+  expect(withStep("sys.io.confirm(RUN aisop.helper, timeout=0)"), [runError], [runError]);
+  expect(withStep("sys.io.confirm(helper, timeout=0)"), [], [timeoutError]);
+  expect(withStep("sys.io.confirm('ready', timeout=0) -> null"), [], [sysError]);
+  expect(withStep("\ufeffsys.io.notify('ready')"), [sysError], [sysError]);
+
+  const step = "sys.io.confirm('ready', timeout=0)";
+  const missingMain = withStep(step);
+  missingMain[1].content.aisop = {};
+  const graphError = error("AISOP_E_SUBGRAPH_SHAPE", "Expected graph object containing main", "/user/content/aisop");
+  expect(missingMain, [graphError], [graphError]);
+
+  const wrongEntry = withStep(step);
+  wrongEntry[1].content.instruction = "RUN aisop.other";
+  const instructionError = error(
+    "AISOP_E_SUBGRAPH_SHAPE", "Expected RUN aisop.main as the top-level instruction", "/user/content/instruction"
+  );
+  expect(wrongEntry, [instructionError], [timeoutError, instructionError]);
+  assert.throws(() => validate(wrongEntry, options), {
+    message: timeout + " at " + location + ": " + rangeMessage,
+  });
+
+  const source = JSON.stringify(withStep(step));
+  const version = '"version":"1.0.0"';
+  assert.strictEqual(source.split(version).length, 2);
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "aisop-strict-priority-"));
+  try {
+    const file = path.join(directory, "duplicate.aisop.json");
+    fs.writeFileSync(file, source.replace(version, version + "," + version), "utf8");
+    for (const strictSysCalls of [false, true]) {
+      assert.throws(() => load(file, {strictSysCalls}), {
+        code: "AISOP_E_JSON_INPUT", message: "AISOP_E_JSON_INPUT",
+      });
+    }
+  } finally {
+    fs.rmSync(directory, {recursive: true, force: true});
+  }
+
+  const unknown = error("AISOP_E_SYS_CALL_UNKNOWN", "Unknown AISOP system call name");
+  expect(withStep("sys.io.nofity('Ready'); RUN aisop.helper"), [runError, unknown], [runError, unknown]);
+  console.log("  [PASS] strict SYS diagnostic priority across steps and file input");
+}
+
+function test_strict_sys_call_switch_paths() {
+  const {check} = require("./flow_runtime");
+  const {spawnSync} = require("node:child_process");
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const cli = path.join(__dirname, "run.js");
+  const flag = "--strict-sys-calls";
+  const usage = "Usage: --strict-sys-calls [FILE] [--prompt [TEXT]] or --strict-sys-calls --test";
+  const syntax = "AISOP_E_SUBGRAPH_CALL_SYNTAX at /user/content/functions/greet/step1";
+  const program = load(path.join(__dirname, "example.aisop.json"));
+  program[1].content.functions.greet.step1 = "sys.io.notify('ready') -> null";
+
+  function run(...args) {
+    const result = spawnSync(process.execPath, [cli, ...args], {encoding: "utf8", timeout: 30_000});
+    assert.ifError(result.error);
+    assert.strictEqual(result.signal, null);
+    return result;
+  }
+
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "aisop-strict-switch-"));
+  try {
+    const valid = path.join(directory, "valid.aisop.json");
+    const bad = path.join(directory, "bad.aisop.json");
+    fs.copyFileSync(path.join(__dirname, "example_syscalls.aisop.json"), valid);
+    fs.writeFileSync(bad, JSON.stringify(program), "utf8");
+    const invalidArguments = [
+      [valid, bad],
+      [valid, "extra", "--prompt"],
+      [valid, "--prompt", "hello", "extra"],
+      ["--test", "extra"],
+      [""],
+      ["", "--prompt"],
+      ["", "--prompt", "hello"],
+      [path.join(directory, "absent.aisop.json"), "extra"],
+    ];
+    for (const args of invalidArguments) {
+      const result = run(flag, ...args);
+      assert.deepStrictEqual([result.status, result.stdout, result.stderr.trimEnd()], [2, "", usage], args.join(" "));
+    }
+
+    for (const args of [[valid], [valid, "--prompt", "hello"], ["--prompt", "hello"]]) {
+      const result = run(flag, ...args);
+      assert(result.status === 0 && result.stdout && !result.stderr, args.join(" "));
+    }
+
+    for (const args of [
+      [bad, flag],
+      [valid, "--prompt", "hello", flag],
+      [flag, flag],
+      [flag, valid, flag],
+      [valid, "--prompt", flag, flag],
+      [path.join(directory, "absent.aisop.json"), flag],
+    ]) {
+      const result = run(...args);
+      assert.deepStrictEqual([result.status, result.stdout, result.stderr.trimEnd()], [2, "", usage], args.join(" "));
+    }
+
+    for (const prefix of [[], [flag]]) {
+      const result = run(...prefix, valid, "--prompt", flag);
+      assert(result.status === 0 && result.stdout.includes(flag) && !result.stderr);
+    }
+
+    // Use a stand-in suite so failed rejection cannot recursively run this test.
+    for (const filename of ["run.js", "flow_runtime.js"]) {
+      fs.copyFileSync(path.join(__dirname, filename), path.join(directory, filename));
+    }
+    fs.writeFileSync(path.join(directory, "test_all.js"), 'console.log("suite selected");\n', "utf8");
+    const testCli = path.join(directory, "run.js");
+    let result = spawnSync(process.execPath, [testCli, "--test", flag], {encoding: "utf8", timeout: 30_000});
+    assert.ifError(result.error);
+    assert.deepStrictEqual([result.status, result.stdout, result.stderr.trimEnd()], [2, "", usage]);
+    result = spawnSync(process.execPath, [testCli, flag, "--test"], {encoding: "utf8", timeout: 30_000});
+    assert.ifError(result.error);
+    assert.deepStrictEqual([result.status, result.stdout.trimEnd(), result.stderr], [0, "suite selected", ""]);
+
+    fs.writeFileSync(path.join(directory, "test_all.js"),
+      'console.log("suite stdout"); console.error("suite stderr"); process.exitCode = 7;\n', "utf8");
+    for (const args of [["--test"], [flag, "--test"]]) {
+      result = spawnSync(process.execPath, [testCli, ...args], {encoding: "utf8", timeout: 30_000});
+      assert.ifError(result.error);
+      assert.deepStrictEqual(
+        [result.status, result.signal, result.stdout.trimEnd(), result.stderr.trimEnd()],
+        [7, null, "suite stdout", "suite stderr"],
+      );
+    }
+
+    result = run(flag, bad);
+    assert(result.status === 1 && !result.stdout && result.stderr.includes(syntax));
+    result = run(flag, valid, "--prompt", "--test");
+    assert(result.status === 0 && result.stdout.includes("--test") && !result.stderr);
+
+    for (const strictSysCalls of [1, "yes"]) {
+      assert.deepStrictEqual(check(program, null, false, {strictSysCalls}), []);
+    }
+    validate(program, {strictSysCalls: 1});
+    assert.deepStrictEqual(load(bad, {strictSysCalls: "yes"}), JSON.parse(fs.readFileSync(bad, "utf8")));
+    assert.throws(() => load(bad, {strictSysCalls: true}), {
+      message: syntax + ": Expected one whole sys call with valid syntax",
+    });
+  } finally {
+    fs.rmSync(directory, {recursive: true, force: true});
+  }
+
+  console.log("  [PASS] strict SYS command switches, explicit API opt-in, and strict load");
+}
+
+function test_examples_strict_sys_calls() {
+  const {check} = require("./flow_runtime");
+  const fs = require("node:fs");
+  const examples = fs.readdirSync(__dirname)
+    .filter(name => name.startsWith("example") && name.endsWith(".aisop.json")).sort();
+  assert.strictEqual(examples.length, 3);
+  const options = {strictSysCalls: true};
+  for (const name of examples) {
+    const file = path.join(__dirname, name);
+    const program = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.deepStrictEqual(check(program, null, true), [], name);
+    assert.deepStrictEqual(check(program, null, true, options), [], name);
+    assert.deepStrictEqual(load(file, options), program, name);
+  }
+  console.log("  [PASS] all three standalone examples pass strict SYS checks");
+}
+
+function test_json_flow_execute_mode_other_graphs() {
+  const {check} = require("./flow_runtime");
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const options = {strictSysCalls: true};
+
+  function warning(location) {
+    return {
+      severity: "WARNING", code: "AISOP_W_SUBGRAPH_NODE_EXECUTE_MODE", location,
+      message: "execute_mode belongs in the function definition",
+    };
+  }
+
+  function expect(program, expected) {
+    assert.deepStrictEqual(check(program), expected);
+    assert.deepStrictEqual(check(program, null, false, options), expected);
+  }
+
+  const hybrid = JSON.parse(JSON.stringify(MIXED_FLOW));
+  expect(hybrid, []);
+  const program = JSON.parse(JSON.stringify(SUBGRAPH_CASES[0].data));
+  const user = program[1].content;
+  user.aisop = {
+    main: {start: {next: ["done"]}, done: {}},
+    helper: {work: {next: ["finish"], execute_mode: "agent"}, finish: {}},
+  };
+  user.functions = {start: {step1: "RUN aisop.helper"}, work: {step1: "Explain the result"}};
+  const helperWarning = warning("/user/content/aisop/helper/work/execute_mode");
+  expect(program, [helperWarning]);
+  validate(program, options);
+  user.aisop.main.start.execute_mode = "inline";
+  expect(program, [helperWarning, warning("/user/content/aisop/main/start/execute_mode")]);
+  for (const [graph, node] of [["main", "start"], ["helper", "work"]]) {
+    user.functions[node].execute_mode = user.aisop[graph][node].execute_mode;
+    delete user.aisop[graph][node].execute_mode;
+  }
+  expect(program, []);
+  user.functions.work.execute_mode = "bogus";
+  expect(program, [{
+    severity: "ERROR", code: "AISOP_E_SUBGRAPH_EXECUTE_MODE",
+    location: "/user/content/functions/work/execute_mode", message: "Expected inline or agent",
+  }]);
+
+  const hybridUser = hybrid[1].content;
+  const node = hybridUser.aisop.sub.check;
+  node.execute_mode = "agent";
+  expect(hybrid, [warning("/user/content/aisop/sub/check/execute_mode")]);
+  validate(hybrid, options);
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "aisop-re2-hybrid-"));
+  try {
+    const file = path.join(directory, "hybrid.aisop.json");
+    fs.writeFileSync(file, JSON.stringify(hybrid), "utf8");
+    assert.deepStrictEqual(load(file), hybrid);
+    assert.deepStrictEqual(load(file, options), hybrid);
+  } finally {
+    fs.rmSync(directory, {recursive: true, force: true});
+  }
+  hybridUser.functions.check.execute_mode = node.execute_mode;
+  delete node.execute_mode;
+  expect(hybrid, []);
+
+  const closed = [
+    {role: "system", content: {
+      protocol: "AISOP V1.0.0", axiom_0: "Human_Sovereignty_and_Wellbeing",
+      id: "binding_proof", name: "Binding proof", version: "1.0.0",
+      flow_format: "jsonflow", params: {declared: "string"},
+    }},
+    {role: "user", content: {
+      instruction: "RUN aisop.main", aisop: {main: {start: {next: ["end"]}, end: {}}},
+      functions: {start: {output_mapping: "result"}},
+    }},
+  ];
+  expect(closed, [{
+    severity: "WARNING", code: "AISOP_W_SUBGRAPH_OUTPUT_MAPPING",
+    location: "/user/content/functions/start/output_mapping",
+    message: "Configuration-only inline node has no explicit output to map",
+  }]);
+  // A prior structural diagnostic skips the optional binding proof.
+  closed[1].content.aisop.main.end.execute_mode = "inline";
+  expect(closed, [warning("/user/content/aisop/main/end/execute_mode")]);
+  function reservedWarning(nodePath, key) {
+    return {
+      severity: "WARNING", code: "AISOP_W_SUBGRAPH_NODE_RESERVED_KEY",
+      location: nodePath + "/" + key, message: key + " belongs in the function definition",
+    };
+  }
+
+  const subPath = "/user/content/aisop/sub/check";
+  const reserved = {
+    retry_policy: false, map: [1], constraints: 7, output_mapping: null,
+    join: {}, on_error: "ignored", context_filter: [], execute_mode: "bogus",
+  };
+  const expected = [
+    reservedWarning(subPath, "constraints"),
+    reservedWarning(subPath, "context_filter"),
+    warning(subPath + "/execute_mode"),
+    reservedWarning(subPath, "join"),
+    reservedWarning(subPath, "map"),
+    reservedWarning(subPath, "on_error"),
+    reservedWarning(subPath, "output_mapping"),
+    reservedWarning(subPath, "retry_policy"),
+  ];
+  for (const keys of [Object.keys(reserved), Object.keys(reserved).reverse()]) {
+    for (const key of keys) node[key] = reserved[key];
+    node.vendor_extension = {join: {}};
+    node.Join = false;
+    expect(hybrid, expected);
+    validate(hybrid);
+    validate(hybrid, options);
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "aisop-node-reserved-"));
+    try {
+      const file = path.join(directory, "hybrid.aisop.json");
+      fs.writeFileSync(file, JSON.stringify(hybrid), "utf8");
+      assert.deepStrictEqual(load(file), hybrid);
+      assert.deepStrictEqual(load(file, options), hybrid);
+    } finally {
+      fs.rmSync(directory, {recursive: true, force: true});
+    }
+    for (const key of keys) delete node[key];
+    expect(hybrid, []);
+  }
+
+  // Inherited members are not node fields, and warning about presence does not read a value.
+  Object.setPrototypeOf(node, {map: {}});
+  Object.defineProperty(node, "join", {
+    configurable: true,
+    get() { throw new Error("node configuration value read"); },
+  });
+  expect(hybrid, [reservedWarning(subPath, "join")]);
+  delete node.join;
+  Object.setPrototypeOf(node, Object.prototype);
+
+  const closedUser = closed[1].content;
+  const closedMain = closedUser.aisop.main;
+  delete closedMain.end.execute_mode;
+  closedUser.functions = {end: {output_mapping: "result"}};
+  const proofWarning = {
+    severity: "WARNING", code: "AISOP_W_SUBGRAPH_OUTPUT_MAPPING",
+    location: "/user/content/functions/end/output_mapping",
+    message: "Configuration-only inline node has no explicit output to map",
+  };
+  expect(closed, [proofWarning]);
+  closedMain.start.join = {};
+  const startPath = "/user/content/aisop/main/start";
+  const misplacedJoin = reservedWarning(startPath, "join");
+  expect(closed, [misplacedJoin, proofWarning]);
+  closedMain.start.execute_mode = "inline";
+  expect(closed, [warning(startPath + "/execute_mode"), misplacedJoin]);
+  console.log("  [PASS] RE2 warning in called and hybrid graphs, load, and binding proof suppression");
+}
+
+
+function test_loading_mode_field() {
+  const data = [
+    {role: "system", content: {
+      protocol: "AISOP V1.0.0", axiom_0: "Human_Sovereignty_and_Wellbeing",
+      id: "loading_mode_shape", name: "Loading mode shape", version: "1.0.0",
+      flow_format: "jsonflow",
+    }},
+    {role: "user", content: {
+      instruction: "RUN aisop.main", aisop: {main: {start: {next: ["end"]}, end: {}}},
+      functions: {start: {step1: "Document one result."}},
+    }},
+  ];
+  const meta = data[0].content;
+  const expected = [{severity: "ERROR", code: "AISOP_E_SUBGRAPH_SHAPE",
+    location: "/system/content/loading_mode", message: "Expected string field"}];
+  for (const strictSysCalls of [false, true]) {
+    const options = {strictSysCalls};
+    assert.deepStrictEqual(check(data, null, false, options), []);
+    for (const candidate of ["normal", "node", "lite", "future-mode", ""]) {
+      meta.loading_mode = candidate;
+      assert.deepStrictEqual(check(data, null, false, options), []);
+    }
+    for (const candidate of [null, true, 7, ["node"], {mode: "normal"}]) {
+      meta.loading_mode = candidate;
+      assert.deepStrictEqual(check(data, null, false, options), expected);
+    }
+    delete meta.loading_mode;
+  }
+  Object.defineProperty(meta, "loading_mode", {get() { throw new Error("unexpected host getter"); }});
+  assert.deepStrictEqual(check(data), []);
+  console.log("  [PASS] Optional loading mode data member");
+}
+
 console.log("\nSubgraph contract tests:\n");
 test_subgraph_contract_cases();
 test_mermaid_route_conflicts();
+test_mermaid_role_warning();
 test_json_flow_next();
 test_json_flow_next_host_arrays();
 test_subgraph_call_api();
@@ -2271,6 +3355,18 @@ test_stage2_expression_contract();
 test_stage2_raw_json_contract();
 test_stage2_api_boundaries();
 test_stage3_static_contract();
+test_function_outer_config_shapes();
+test_function_declared_member_shapes();
+test_map_and_retry_member_types();
+test_unplaced_declared_error_handler_types();
+test_loading_mode_field();
 test_entry_and_map_iterator_contract();
+test_mermaid_ordinary_edge_order();
+test_json_flow_execute_mode_placement();
+test_strict_sys_call_checks();
+test_strict_sys_call_priority();
+test_strict_sys_call_switch_paths();
+test_examples_strict_sys_calls();
+test_json_flow_execute_mode_other_graphs();
 test_diagnostic_order();
 console.log("\nAll subgraph tests passed!");

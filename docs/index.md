@@ -28,7 +28,7 @@ The protocol is anchored by **Axiom 0: Human Sovereignty and Wellbeing** — an 
 |----------|-------------|
 | [What is AISOP?](topics/what-is-aisop.md) | Understanding the protocol and why it exists |
 | [Mermaid vs JSON Flow](topics/comparison-mermaid-vs-jsonflow.md) · [中文](topics/comparison-mermaid-vs-jsonflow_CN.md) | Two equivalent representations |
-| [Performance Comparison](topics/performance-mermaid-vs-jsonflow.md) · [中文](topics/performance-mermaid-vs-jsonflow_CN.md) | Representation trade-offs and what to measure |
+| [Representation Trade-offs](topics/performance-mermaid-vs-jsonflow.md) · [中文](topics/performance-mermaid-vs-jsonflow_CN.md) | Representation trade-offs and what to measure |
 
 ### Architecture Decision Records
 

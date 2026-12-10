@@ -1,8 +1,10 @@
-# Performance: Mermaid vs JSON Flow
+# Mermaid vs JSON Flow: Representation Trade-offs
+
+<a id="performance-mermaid-vs-json-flow"></a>
 
 ## Illustrative Representations
 
-The same flow expressed in both formats below is a representation-only illustration, not a measured benchmark or a standalone AISOP program. The JSON example shows a graph member.
+These examples show the same graph in both formats. The JSON object contains the `main` graph and fits in `user.content.aisop`. This page compares representations and describes what to measure.
 
 **Mermaid:**
 
@@ -14,14 +16,16 @@ graph TD
     N4 --> N2
 ```
 
-**JSON Flow graph member:**
+**JSON Flow graph map:**
 
 ```json
-"main": {
+{
+  "main": {
     "N1": {"branches": {"matched": "N2", "uncertain": "N4"}},
     "N2": {"next": ["N3"]},
     "N3": {},
     "N4": {"next": ["N2"]}
+  }
 }
 ```
 

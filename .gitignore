@@ -28,8 +28,11 @@ htmlcov/
 # Local secret files; public templates still require review
 .pypirc
 .netrc
+_netrc
 id_rsa
 id_ed25519
+id_ecdsa
+id_dsa
 *.pem
 *.key
 *.pfx

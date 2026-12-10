@@ -104,21 +104,33 @@ graph TD
 **Mermaid：**
 ```mermaid
 graph TD
-    step_a[Step A] --> sync[Sync]
-    step_b[Step B] --> sync
-    sync --> finish[Finish]
+    prepare[准备] --> step_a[步骤 A]
+    prepare --> step_b[步骤 B]
+    step_a --> sync[同步]
+    step_b --> sync
+    sync --> finish((完成))
 ```
 
 **JSON Flow：**
 ```json
 {
-  "step_a": { "next": ["sync"] },
-  "step_b": { "next": ["sync"] },
-  "sync":   { "wait_for": ["step_a", "step_b"], "next": ["finish"] }
+  "prepare": { "next": ["step_a", "step_b"] },
+  "step_a":  { "next": ["sync"] },
+  "step_b":  { "next": ["sync"] },
+  "sync":    { "wait_for": ["step_a", "step_b"], "next": ["finish"] },
+  "finish":  {}
 }
 ```
 
-启用 join 时，汇聚节点须有多条正常入边，且其函数须有 `join` 配置。JSON Flow 可用 `wait_for` 列出前驱节点。Mermaid 用连线展示汇聚。两种形式遵循相同的执行规则。
+两种格式中，`prepare` 都分叉到 `step_a` 和 `step_b`，两条分支各有一条正常入边通向 `sync`。在 `user.content.functions` 中加入以下条目以启用汇聚。
+
+```json
+{
+  "sync": { "join": { "merge_strategy": "array", "timeout_seconds": 60 } }
+}
+```
+
+JSON Flow 的 `wait_for` 描述汇聚拓扑。运行时按汇聚的分支归属规则确定等待集合。见[规范 §4.3.2](https://github.com/AIXP-Labs/AISOP/blob/main/specification/aisop-spec_CN.md#432-节点类型推断)和[§5.2.2](https://github.com/AIXP-Labs/AISOP/blob/main/specification/aisop-spec_CN.md#522-join)。
 
 ---
 
@@ -245,7 +257,7 @@ graph TD
 | LLM 理解度 | 取决于模型与任务，本页未做基准测试 | 取决于模型与任务，本页未做基准测试 |
 | 机器可读 | 需要 Mermaid 解析器 | 原生 JSON |
 | 错误处理 | `-.->` 虚线边 + `on_error` | `error` 字段 + `on_error` |
-| 并行汇合 | 多条正常入边和函数中的 `join` 配置 | 多条正常入边和函数中的 `join` 配置。可用 `wait_for` 列出前驱节点。 |
+| 并行汇合 | 多条正常入边和函数中的 `join` 配置 | 汇聚要求相同。可选的 `wait_for` 仅描述拓扑。 |
 | 子任务 | 整个节点标签 `aisop.<name>` 或整步 `RUN aisop.<name>` | `delegate_to` 指定裸图名，或使用整步 `RUN aisop.<name>` |
 | 可视化 | 支持表示范围内的 Mermaid 渲染 | 需要渲染器或转换器，本库不提供完整往返转换工具 |
 

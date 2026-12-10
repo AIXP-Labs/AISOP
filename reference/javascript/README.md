@@ -23,12 +23,19 @@ Run these commands from the repository root. The source checkout contains the CL
 cd reference/javascript
 node run.js example.aisop.json
 
+# Inspect with strict SYS admission
+node run.js --strict-sys-calls example.aisop.json
+
 # Build a prompt
 node run.js example.aisop.json --prompt "hello"
 
 # Run tests
 node test_all.js
 ```
+
+Use `--strict-sys-calls` as the first argument to enable strict SYS syntax checks before file inspection or `--prompt`. A later occurrence of `--strict-sys-calls` produces usage exit status 2 before loading the program unless it is the input immediately after `--prompt`. When no file is specified in strict mode, the CLI uses the example beside the script. In strict mode, the argument immediately after `--prompt` is user input, so a literal `--test` there is included in the prompt. Strict mode accepts at most one nonempty file path. It reports a usage error with exit status 2 for extra arguments or an empty path, before loading the program. When `--test` selects the test suite in strict mode, use it as the only argument after `--strict-sys-calls`. The CLI loads and inspects the program. Executing it requires a host.
+
+Run the reference suite directly with `node test_all.js`, as CI does. The `--test` option in `run.js` runs the suite beside that script and returns its numeric exit status.
 
 ### Output Privacy
 
@@ -68,18 +75,44 @@ const nodes = listNodes(data, "main");
 const prompt = buildPrompt(data, "hello world");
 ```
 
+`renderFlow(data, task)` displays a graph declared under that name. A missing graph returns `(empty)`.
+
 ## Subgraph Check API
 
+From `reference/javascript`, load the bundled example and run the standalone check.
+
 ```javascript
-const {check, parseCall, listGraphs} = require("./flow_runtime");
-const issues = check(data, null, true);   // Complete standalone example
+const { check, listGraphs, load, parseCall } = require("./flow_runtime");
+
+const program = load("example_subgraphs.aisop.json");
+const issues = check(program, null, true);
+console.log(issues); // []
+
 const call = parseCall("RUN aisop.extract_keywords -> keywords");
-const graphs = listGraphs(data);          // Ordered {name, format} items
+const graphs = listGraphs(program);
 ```
 
-parse_call / parseCall returns {target, store}, or null for a non-matching whole call. list_graphs / listGraphs expects a structurally valid definition and preserves graph member order. check defaults to component mode (standalone=False/false): absent local targets warn without a resolver; standalone mode rejects them without calling a resolver. An injected resolver(target) must return a strict boolean; false, exception or another type is an error. Local targets always win, and invalid local graphs cannot use an external fallback. Each actual static call position queries at most once; matching labels do not add calls, while repeated explicit steps remain separate.
+`parseCall()` returns an object with `target` and `store`, or `null` if the step is not a matching whole call. `listGraphs()` takes a structurally valid definition and lists its graphs in declaration order as `name`/`format` pairs.
 
-`load()` strictly reads the original program file and then runs `validate()`. `validate()` performs the default component check without a resolver and only raises on errors, so both calls can succeed when a missing local target produces a warning. Run the explicit standalone `check` shown above to treat unresolved subgraph targets as errors and get the diagnostics for the structure the reference checker covers. `validate()` keeps its original return value and exception type (Python ValueError / JS Error), and raises only for ERROR, not WARNING. parse_mermaid / parseMermaid retains nodes, node_types and node_labels, supports five documented arrows, grouped endpoints and quoted labels, and keeps standalone nodes. Delegate priority preserves return-time branches. check is read-only; it does not execute program steps.
+The default component check (`check(program)`) warns about absent local targets when no resolver is supplied. The standalone check (`check(program, null, true)`) reports them as errors and uses only local targets. A component resolver must return `true` to confirm an external target. A `false` result, an exception or a non-boolean result produces an error. Local targets take precedence, and invalid local graphs cannot use an external fallback. The checker queries the resolver at most once per static call position. A matching label adds no call, and repeated explicit steps remain separate.
+
+`load()` checks the original file and calls `validate()`. `validate()` runs the component check without a resolver and raises `Error` only for errors. Use `check()` to obtain diagnostic records, including warnings. `parseMermaid()` retains `nodes`, `node_types` and `node_labels`. The parser supports five documented arrows, grouped endpoints and quoted labels, and keeps standalone nodes. Delegate priority preserves return-time branches. `check()` performs static analysis.
+
+### Strict SYS Syntax
+
+The default checker applies [registered whole-call admission](../compatibility.md#registered-whole-call-admission) to identifiable registered calls. The strict option adds the portable receiver, argument-slot, duplicate-parameter and timeout-literal checks described in [the compatibility notes](../compatibility.md#optional-strict-sys-call-checks).
+
+`load()` always checks the program file's UTF-8 and JSON input. Use the explicit strict option to also check the registered SYS calls for the supported receiver and outer argument syntax. The same option is available in all three reference APIs. Only the boolean `true` enables the checks. Other values, including `1` and `"yes"`, leave the default checks in effect.
+
+```javascript
+const {check, load, validate} = require("./flow_runtime");
+
+const program = load("example_subgraphs.aisop.json", {strictSysCalls: true});
+const diagnostics = check(program, null, true, {strictSysCalls: true});
+validate(program, {strictSysCalls: true});
+```
+
+`load()` and `validate()` validate in component mode without a resolver. Use `check()` for the full diagnostics. The standalone option requires all subgraph targets to be local. In component mode an absent target produces a warning when no resolver is supplied. SYS syntax checks apply in either mode.
 
 For a Mermaid route conflict, `parse_mermaid()` / `parseMermaid()` and `list_nodes()` / `listNodes()` preserve the existing graph view, including the last declared target in the conflicting outlet. Use `check()` to detect route conflicts in component or standalone mode. Both `validate()` and `load()` reject a route conflict.
 
@@ -151,9 +184,12 @@ Each issue has severity (ERROR or WARNING), code, location and message. Location
 | `AISOP_E_SUBGRAPH_FUNCTION_KEY` | Unknown non-reserved function key; not analyzed as a step |
 | `AISOP_E_SUBGRAPH_STEP_VALUE` | Non-string or empty/W-only step value |
 | `AISOP_E_SUBGRAPH_EXECUTE_MODE` | Invalid explicit dispatch value, including in zero-step/unreferenced functions |
+| `AISOP_W_SUBGRAPH_NODE_EXECUTE_MODE` | Direct `execute_mode` on a JSON Flow node; place the field in its function definition |
+| `AISOP_W_SUBGRAPH_NODE_RESERVED_KEY` | Other direct reserved function member on a JSON Flow node. Place it in its function definition. |
 | `AISOP_E_SUBGRAPH_PARAMS` | Invalid simple parameter declaration or name |
 | `AISOP_E_SUBGRAPH_CALL_SYNTAX` | Malformed whole RUN, RUN node label, prefixed/invalid delegate or definite system-call syntax |
 | `AISOP_E_SYS_CALL_UNKNOWN` | Unregistered system-call name at the step boundary immediately followed by an ASCII opening parenthesis (see §6.1) |
+| `AISOP_E_SYS_CONFIRM_TIMEOUT_VALUE` | Invalid statically identifiable `sys.io.confirm` timeout literal in opt-in strict SYS checks |
 | `AISOP_E_SUBGRAPH_CALL_MAIN` | Nested call to main |
 | `AISOP_E_SUBGRAPH_LOCAL_EDGE` | Missing current-graph next/branch/error/wait_for/on_error target |
 | `AISOP_E_SUBGRAPH_ROUTE_CONFLICT` | Different targets for one conditional label or the error outlet of a Mermaid node, reported at the first conflicting declaration |

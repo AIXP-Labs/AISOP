@@ -1,6 +1,6 @@
 # What is AISOP?
 
-**AISOP** stands for **AI Standard Operating Protocol**. It is an open protocol for defining structured AI programs — reproducible, portable, and human-readable workflows that span multiple steps, tools, and decisions.
+**AISOP** stands for **AI Standard Operating Protocol**. It is an open protocol for defining structured AI programs. Portable, human-readable definitions describe workflows that span steps, tools, and decisions.
 
 ---
 
@@ -50,7 +50,7 @@ The graph above is a topology fragment, not a complete program. It needs both me
 
 ## What AISOP Is Not
 
-- **Not a runtime** — Concrete execution belongs to a chosen conformant implementation; [SoulBot](https://github.com/AIXP-Labs/SoulBot) is one runtime/hosting project, not an AISOP dependency
+- **Execution** — A conformant executor runs the program. [SoulBot](https://github.com/AIXP-Labs/SoulBot) is an example of a hosting and orchestration framework.
 - **Not an application-governance framework** — Consuming protocols such as [AIAP](https://github.com/AIXP-Labs/AIAP) define their own quality, trust and compliance rules without overriding AISOP
 - **Not a sandbox** — Tool resolution and permission enforcement happen at the runtime layer
 - **Not a prompt template language** — AISOP defines program structure; prompt content is the program author's responsibility
@@ -125,9 +125,9 @@ The [Python](https://github.com/AIXP-Labs/AISOP/tree/main/reference/python) and 
 | You want to... | Read |
 |---------------|------|
 | Understand the dual-format equivalence | [Mermaid vs JSON Flow](comparison-mermaid-vs-jsonflow.md) |
-| See performance trade-offs | [Performance Comparison](performance-mermaid-vs-jsonflow.md) |
+| Compare representations and decide what to measure | [Representation Trade-offs](performance-mermaid-vs-jsonflow.md) |
 | Read the full normative spec | [`specification/aisop-spec.md`](https://github.com/AIXP-Labs/AISOP/blob/main/specification/aisop-spec.md) |
-| Run a reference implementation | [`reference/python/`](https://github.com/AIXP-Labs/AISOP/tree/main/reference/python) or [`reference/javascript/`](https://github.com/AIXP-Labs/AISOP/tree/main/reference/javascript) |
+| Inspect a program with the reference tools | [`reference/python/`](https://github.com/AIXP-Labs/AISOP/tree/main/reference/python) or [`reference/javascript/`](https://github.com/AIXP-Labs/AISOP/tree/main/reference/javascript) |
 | Understand AISOP's role in the AIXP family | [`GOVERNANCE.md`](https://github.com/AIXP-Labs/AISOP/blob/main/GOVERNANCE.md) |
 
 ---

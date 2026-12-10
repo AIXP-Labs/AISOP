@@ -6,6 +6,8 @@
 **Date**: 2026-04-15
 **Deciders**: AISOP maintainers
 
+> **Current V1.0.0 scope.** [Specification §4.4](https://github.com/AIXP-Labs/AISOP/blob/main/specification/aisop-spec.md#44-subgraphs-and-calls) defines three `flow_format` declarations: `mermaid`, `jsonflow`, and `hybrid`. Mermaid and JSON Flow are the two graph representations. A `hybrid` program may contain both, and the value type determines each graph's format. The equivalence discussed below concerns corresponding supported forms. Requiring every implementation to support all three declarations remains a [deferred proposal](https://github.com/AIXP-Labs/AISOP/blob/main/DEFERRED.md#separate-versioning-and-compatibility-proposals). The original decision is retained below.
+
 ## Context
 
 AI agent programs need a structured, portable way to represent multi-step workflows: branches, parallel execution, sub-tasks, error handling. Several format candidates were available:
@@ -19,6 +21,8 @@ AI agent programs need a structured, portable way to represent multi-step workfl
 AISOP must serve two equally important consumers: **humans** (visual review of program logic) and **machines** (automated parsing, validation, execution).
 
 ## Decision
+
+> **Original decision.** The wording in this section records the original format decision. Use the current V1.0.0 scope above when determining implementation support.
 
 AISOP defines **two equivalent representations** with bidirectional translation:
 
@@ -48,6 +52,8 @@ The primary format identifier is `flow_format: "mermaid"` or `flow_format: "json
 - Cross-implementation parity is achievable by validating the JSON Flow round-trip
 
 ### Negative
+
+> These trade-offs reflect the original format decision and its assumptions about implementation support.
 
 - Implementations must support both formats (or document which is supported)
 - Bidirectional translation rules add specification surface area

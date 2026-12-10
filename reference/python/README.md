@@ -23,12 +23,17 @@ Run these commands from the repository root. The source checkout contains the CL
 cd reference/python
 python run.py example.aisop.json
 
+# Inspect with strict SYS admission
+python run.py --strict-sys-calls example.aisop.json
+
 # Build a prompt (simulate runtime input)
 python run.py example.aisop.json --prompt "I have a billing issue"
 
 # Run all tests directly
 python -B test_all.py
 ```
+
+Use `--strict-sys-calls` as the first argument to enable strict SYS syntax checks before file inspection or `--prompt`. A later occurrence of `--strict-sys-calls` produces usage exit status 2 before loading the program unless it is the input immediately after `--prompt`. When no file is specified in strict mode, the CLI uses the example beside the script. In strict mode, the argument immediately after `--prompt` is user input, so a literal `--test` there is included in the prompt. Strict mode accepts at most one nonempty file path. It reports a usage error with exit status 2 for extra arguments or an empty path, before loading the program. When `--test` selects the test suite in strict mode, use it as the only argument after `--strict-sys-calls`. The CLI loads and inspects the program. Executing it requires a host.
 
 ### Output Privacy
 
@@ -69,16 +74,40 @@ print(parsed["node_types"])  # {'A': 'process', 'B': 'end'}
 
 ## Subgraph Check API
 
+From `reference/python`, load the bundled example and run the standalone check.
+
 ```python
-from flow_runtime import check, parse_call, list_graphs
-issues = check(program, standalone=True)  # Complete standalone example
+from flow_runtime import check, list_graphs, load, parse_call
+
+program = load("example_subgraphs.aisop.json")
+issues = check(program, standalone=True)
+print(issues)  # []
+
 call = parse_call("RUN aisop.extract_keywords -> keywords")
-graphs = list_graphs(program)             # Ordered {name, format} items
+graphs = list_graphs(program)
 ```
 
-parse_call / parseCall returns {target, store}, or null for a non-matching whole call. list_graphs / listGraphs expects a structurally valid definition and preserves graph member order. check defaults to component mode (standalone=False/false): absent local targets warn without a resolver; standalone mode rejects them without calling a resolver. An injected resolver(target) must return a strict boolean; false, exception or another type is an error. Local targets always win, and invalid local graphs cannot use an external fallback. Each actual static call position queries at most once; matching labels do not add calls, while repeated explicit steps remain separate.
+`parse_call()` returns a dictionary with keys `target` and `store`, or `None` if the step is not a matching whole call. `list_graphs()` takes a structurally valid definition and lists its graphs in declaration order as `name`/`format` pairs.
 
-`load()` strictly reads the original program file and then runs `validate()`. `validate()` performs the default component check without a resolver and only raises on errors, so both calls can succeed when a missing local target produces a warning. Run the explicit standalone `check` shown above to treat unresolved subgraph targets as errors and get the diagnostics for the structure the reference checker covers. `validate()` keeps its original return value and exception type (Python ValueError / JS Error), and raises only for ERROR, not WARNING. parse_mermaid / parseMermaid retains nodes, node_types and node_labels, supports five documented arrows, grouped endpoints and quoted labels, and keeps standalone nodes. Delegate priority preserves return-time branches. check is read-only; it does not execute program steps.
+The default component check (`standalone=False`) warns about absent local targets when no resolver is supplied. The standalone check (`standalone=True`) reports them as errors and uses only local targets. A component resolver must return `True` to confirm an external target. A `False` result, an exception or a non-boolean result produces an error. Local targets take precedence, and invalid local graphs cannot use an external fallback. The checker queries the resolver at most once per static call position. A matching label adds no call, and repeated explicit steps remain separate.
+
+`load()` checks the original file and calls `validate()`. `validate()` runs the component check without a resolver and raises `ValueError` only for errors. Use `check()` to obtain diagnostic records, including warnings. `parse_mermaid()` retains `nodes`, `node_types` and `node_labels`. The parser supports five documented arrows, grouped endpoints and quoted labels, and keeps standalone nodes. Delegate priority preserves return-time branches. `check()` performs static analysis.
+
+### Strict SYS Syntax
+
+The default checker applies [registered whole-call admission](../compatibility.md#registered-whole-call-admission) to identifiable registered calls. The strict option adds the portable receiver, argument-slot, duplicate-parameter and timeout-literal checks described in [the compatibility notes](../compatibility.md#optional-strict-sys-call-checks).
+
+`load()` always checks the program file's UTF-8 and JSON input. Use the explicit strict option to also check the registered SYS calls for the supported receiver and outer argument syntax. The same option is available in all three reference APIs. Only the boolean `True` enables the checks. Other values, including `1` and `"yes"`, leave the default checks in effect.
+
+```python
+from flow_runtime import check, load, validate
+
+program = load("example_subgraphs.aisop.json", strict_sys_calls=True)
+diagnostics = check(program, standalone=True, strict_sys_calls=True)
+validate(program, strict_sys_calls=True)
+```
+
+`load()` and `validate()` validate in component mode without a resolver. Use `check()` for the full diagnostics. The standalone option requires all subgraph targets to be local. In component mode an absent target produces a warning when no resolver is supplied. SYS syntax checks apply in either mode.
 
 For a Mermaid route conflict, `parse_mermaid()` / `parseMermaid()` and `list_nodes()` / `listNodes()` preserve the existing graph view, including the last declared target in the conflicting outlet. Use `check()` to detect route conflicts in component or standalone mode. Both `validate()` and `load()` reject a route conflict.
 
@@ -150,9 +179,12 @@ Each issue has severity (ERROR or WARNING), code, location and message. Location
 | `AISOP_E_SUBGRAPH_FUNCTION_KEY` | Unknown non-reserved function key; not analyzed as a step |
 | `AISOP_E_SUBGRAPH_STEP_VALUE` | Non-string or empty/W-only step value |
 | `AISOP_E_SUBGRAPH_EXECUTE_MODE` | Invalid explicit dispatch value, including in zero-step/unreferenced functions |
+| `AISOP_W_SUBGRAPH_NODE_EXECUTE_MODE` | Direct `execute_mode` on a JSON Flow node; place the field in its function definition |
+| `AISOP_W_SUBGRAPH_NODE_RESERVED_KEY` | Other direct reserved function member on a JSON Flow node. Place it in its function definition. |
 | `AISOP_E_SUBGRAPH_PARAMS` | Invalid simple parameter declaration or name |
 | `AISOP_E_SUBGRAPH_CALL_SYNTAX` | Malformed whole RUN, RUN node label, prefixed/invalid delegate or definite system-call syntax |
 | `AISOP_E_SYS_CALL_UNKNOWN` | Unregistered system-call name at the step boundary immediately followed by an ASCII opening parenthesis (see §6.1) |
+| `AISOP_E_SYS_CONFIRM_TIMEOUT_VALUE` | Invalid statically identifiable `sys.io.confirm` timeout literal in opt-in strict SYS checks |
 | `AISOP_E_SUBGRAPH_CALL_MAIN` | Nested call to main |
 | `AISOP_E_SUBGRAPH_LOCAL_EDGE` | Missing current-graph next/branch/error/wait_for/on_error target |
 | `AISOP_E_SUBGRAPH_ROUTE_CONFLICT` | Different targets for one conditional label or the error outlet of a Mermaid node, reported at the first conflicting declaration |

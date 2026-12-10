@@ -2,9 +2,11 @@
 
 > ⚠️ **Contribution Status (Current Stage)**
 >
-> We welcome **discussion through GitHub Issues** at this stage of development.
+> We welcome **public discussion through GitHub Issues** at this stage of development. If a public issue needs a reproduction, use a minimal synthetic example. Share only the redacted details needed for discussion.
 >
-> **External Pull Requests are not currently accepted.** If you have a proposal — bug report, feature idea, specification clarification, or implementation suggestion — please open an issue describing it. If we agree it adds value, maintainers will implement it and credit you.
+> Report suspected vulnerabilities through the [private route in the Security Policy](SECURITY.md#reporting-a-vulnerability).
+>
+> **External Pull Requests are not currently accepted.** Open an issue for an ordinary bug report, feature idea, specification clarification, or implementation suggestion. If we agree it adds value, maintainers will implement it and credit you.
 >
 > This policy may be revisited in the future.
 
@@ -18,11 +20,11 @@
 - **Reference Implementations** — Suggest implementations in new languages (Go, Java, Rust, etc.)
 - **Documentation** — Suggest improvements, tutorials, typo fixes
 - **Test Cases** — Propose new test scenarios for edge cases
-- **Bug Reports** — Report issues with the spec or reference implementations
+- **Ordinary Bug Reports** — Report non-security issues with the spec or reference implementations
 
 ## Contribution Process
 
-1. **Open an issue** describing your proposal, bug, or idea
+1. **Open an issue** describing your proposal, ordinary bug, or idea
 2. **Discuss** with maintainers — clarify scope, design, and approach
 3. **If accepted**, maintainers will implement the change and credit you in commit/release notes
 
@@ -52,7 +54,7 @@ Both suites must pass for implementation changes. Static rejection cases pass wh
 - Python package builds separately use the setuptools backend in [pyproject.toml](reference/python/pyproject.toml), currently 77+ for SPDX license metadata.
 - Optional site builds require a compatible MkDocs, Material theme and Pymdown Extensions environment for `mkdocs.yml`. Do not report an unavailable or skipped build as passing.
 - The Python package declares Python 3.10+. The repository CI configuration covers Python 3.10-3.15 and Node.js 24 on ubuntu-24.04 and windows-2022. A configured matrix is not evidence of a successful workflow run.
-- CI uses the direct commands above. From `reference/python`, you can also run `python run.py --test` locally. The wrapper locates the suite beside the script and returns the child process’s exit code.
+- CI uses the direct commands above. From the checkout root, run `python reference/python/run.py --test` or `node reference/javascript/run.js --test` to use the local CLI wrappers. Both locate the suite beside the script and return its numeric exit status. For the strict CLI form, put `--strict-sys-calls` immediately before `--test` with no other arguments.
 
 ### Privacy Before Sharing
 

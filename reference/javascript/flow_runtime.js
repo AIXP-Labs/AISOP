@@ -219,6 +219,7 @@ function mermaidLine(line) {
 function parseMermaidDetails(text, routeConflicts = null) {
   const nodes = dictionary(), types = dictionary(), labels = dictionary(), labelOccurrences = dictionary(), lines = dictionary(), partial = [];
   const firstTargets = routeConflicts === null ? null : new Map();
+  const nextTargets = new Map();
   let firstStatement = true;
   for (const [index, raw] of text.split(/\r\n|\n|\r/).entries()) {
     const number = index + 1, line = trimWhitespace(raw);
@@ -240,26 +241,53 @@ function parseMermaidDetails(text, routeConflicts = null) {
       }
     }
     for (const [i, [error, label]] of edges.entries()) {
-      for (const [source] of segments[i]) for (const [target] of segments[i + 1]) {
+      const targetEntries = segments[i + 1];
+      const batchSources = !error && label === null && targetEntries.length >= 8 ? new Set() : null;
+      let batchTargets;
+      for (const [source] of segments[i]) {
         const node = nodes[source];
-        if (firstTargets !== null && (error || label !== null)) {
-          if (!firstTargets.has(source)) firstTargets.set(source, new Map());
-          const slots = firstTargets.get(source);
-          const first = slots.get(label);
-          if (first === undefined) slots.set(label, target);
-          else if (first !== null && first !== target) {
-            routeConflicts.push([number, source, label]);
-            // null marks a slot whose first conflict is already recorded.
-            slots.set(label, null);
+        if (batchSources !== null) {
+          if (batchSources.has(source)) continue;
+          batchSources.add(source);
+          if (!own(node, "next")) {
+            // A fresh source can reuse one ordered deduplication of this target group.
+            batchTargets ??= [...new Set(targetEntries.map(([target]) => target))];
+            node.next = batchTargets.slice();
+            continue;
           }
         }
-        if (error) node.error = target;
-        else if (label !== null) {
-          if (!own(node, "branches")) node.branches = dictionary();
-          node.branches[label] = target;
-        } else {
-          if (!own(node, "next")) node.next = [];
-          if (!node.next.includes(target)) node.next.push(target);
+        for (const [target] of targetEntries) {
+          if (firstTargets !== null && (error || label !== null)) {
+            if (!firstTargets.has(source)) firstTargets.set(source, new Map());
+            const slots = firstTargets.get(source);
+            const first = slots.get(label);
+            if (first === undefined) slots.set(label, target);
+            else if (first !== null && first !== target) {
+              routeConflicts.push([number, source, label]);
+              // null marks a slot whose first conflict is already recorded.
+              slots.set(label, null);
+            }
+          }
+          if (error) node.error = target;
+          else if (label !== null) {
+            if (!own(node, "branches")) node.branches = dictionary();
+            node.branches[label] = target;
+          } else {
+            if (!own(node, "next")) node.next = [];
+            // Keep short lists cheap; index longer lists once per source.
+            if (node.next.length < 8) {
+              if (node.next.includes(target)) continue;
+            } else {
+              let targets = nextTargets.get(source);
+              if (targets === undefined) {
+                targets = new Set(node.next);
+                nextTargets.set(source, targets);
+              }
+              if (targets.has(target)) continue;
+              targets.add(target);
+            }
+            node.next.push(target);
+          }
         }
       }
     }
@@ -294,9 +322,9 @@ function listGraphs(data) {
     ({name, format: typeof body === "string" ? "mermaid" : "jsonflow"}));
 }
 
-function check(data, resolver = null, standalone = false) {
+function check(data, resolver = null, standalone = false, {strictSysCalls = false} = {}) {
   try {
-    return checkStructure(data, resolver, standalone).sort((a, b) => {
+    return checkStructure(data, resolver, standalone, strictSysCalls === true).sort((a, b) => {
       for (const key of ["location", "code", "severity"]) {
         const order = Buffer.compare(Buffer.from(a[key]), Buffer.from(b[key]));
         if (order) return order;
@@ -310,8 +338,9 @@ function check(data, resolver = null, standalone = false) {
   }
 }
 
-function checkStructure(data, resolver = null, standalone = false) {
+function checkStructure(data, resolver, standalone, strictSysCalls) {
   const issues = [];
+  const nodeConfigWarnings = [];
   function issue(suffix, location, message, warning = false) {
     issues.push({severity: warning ? "WARNING" : "ERROR",
       code: (warning ? "AISOP_W_SUBGRAPH_" : "AISOP_E_SUBGRAPH_") + suffix, location, message});
@@ -330,6 +359,9 @@ function checkStructure(data, resolver = null, standalone = false) {
   }
   if (meta.axiom_0 !== "Human_Sovereignty_and_Wellbeing") shape("/system/content/axiom_0", "Invalid foundation value");
   if (!["mermaid", "jsonflow", "hybrid"].includes(meta.flow_format)) issue("FORMAT", "/system/content/flow_format", "Required graph format");
+  const loadingMode = !isProxy(meta) && Object.getOwnPropertyDescriptor(meta, "loading_mode");
+  if (loadingMode && own(loadingMode, "value") && typeof loadingMode.value !== "string")
+    shape("/system/content/loading_mode", "Expected string field");
   if (own(meta, "params")) {
     if (!record(meta.params)) issue("PARAMS", "/system/content/params", "Expected simple parameter type declarations");
     else for (const [name, value] of Object.entries(meta.params)) {
@@ -355,6 +387,34 @@ function checkStructure(data, resolver = null, standalone = false) {
     for (const [key, value] of Object.entries(fn)) {
       if (RESERVED_KEYS.has(key)) {
         if (["join", "map", "on_error"].includes(key) && !record(value)) shape(loc + "/" + key, "Expected configuration object");
+        else if (["retry_policy", "context_filter"].includes(key) && !isProxy(value) && !record(value))
+          shape(loc + "/" + key, "Expected configuration object");
+        else if (key === "output_mapping" && typeof value !== "string")
+          shape(loc + "/" + key, "Expected string key");
+        else if (key === "constraints" && typeof value !== "string" && !isProxy(value) && !Array.isArray(value))
+          shape(loc + "/" + key, "Expected string or array");
+        else if ((key === "join" || key === "context_filter") && !isProxy(value)) {
+          const names = key === "join" ? ["merge_strategy", "timeout_seconds"] : ["include", "exclude"];
+          for (const member of names) {
+            const property = Object.getOwnPropertyDescriptor(value, member);
+            if (!property || !own(property, "value")) continue;
+            const memberValue = property.value;
+            let valid;
+            if (member === "merge_strategy") {
+              valid = typeof memberValue === "string";
+            } else if (member === "timeout_seconds") {
+              valid = typeof memberValue === "number";
+            } else {
+              if (isProxy(memberValue)) continue;
+              valid = Array.isArray(memberValue) && Object.getOwnPropertyNames(memberValue).every(field => {
+                if (!/^(0|[1-9][0-9]*)$/.test(field) || Number(field) >= memberValue.length) return true;
+                const item = Object.getOwnPropertyDescriptor(memberValue, field);
+                return !own(item, "value") || typeof item.value === "string";
+              });
+            }
+            if (!valid) shape(loc + "/" + key + "/" + member, "Expected listed member type");
+          }
+        }
         else if (key === "map") {
           const iterator = own(value, "iterator") ? value.iterator : null;
           if (typeof iterator !== "string" || !IDENTIFIER.test(iterator))
@@ -362,7 +422,27 @@ function checkStructure(data, resolver = null, standalone = false) {
           else if (!own(functions, iterator))
             shape(loc + "/map/iterator", "Iterator function is not declared");
           else mapIterators[name] = iterator;
+          if (!isProxy(value)) {
+            const itemsPath = Object.getOwnPropertyDescriptor(value, "items_path");
+            if (!itemsPath || !own(itemsPath, "value") || typeof itemsPath.value !== "string")
+              shape(loc + "/map/items_path", "Expected items_path string");
+          }
         }
+        if ((key === "map" || key === "retry_policy") && !isProxy(value) && record(value)) {
+          const declared = key === "map"
+            ? {concurrency: "number", max_items: "number", on_item_error: "string"}
+            : {max_attempts: "number", backoff_factor: "number", correction_prompt: "string", jitter: "boolean"};
+          for (const [member, expected] of Object.entries(declared)) {
+            const property = Object.getOwnPropertyDescriptor(value, member);
+            const invalid = property ? own(property, "value") && typeof property.value !== expected
+              : member === "max_attempts";
+            if (invalid) shape(loc + "/" + key + "/" + member, "Expected listed member type");
+            else if (key === "map" && member === "concurrency" && property && own(property, "value") && property.value > 10)
+              shape(loc + "/map/concurrency", "Expected concurrency not greater than 10");
+          }
+        }
+        if (key === "context_filter" && !isProxy(value) && record(value) && own(value, "include") && own(value, "exclude"))
+          shape(loc + "/context_filter", "context_filter cannot contain both include and exclude");
         if (key === "execute_mode" && !["inline", "agent"].includes(value)) issue("EXECUTE_MODE", loc + "/" + key, "Expected inline or agent");
         continue;
       }
@@ -375,11 +455,19 @@ function checkStructure(data, resolver = null, standalone = false) {
       const call = parseCall(value);
       if (call) { steps[name].push([key, call]); continue; }
       const stepLocation = loc + "/" + pointer(key), badRun = badCall(value);
-      if (badRun) issue("CALL_SYNTAX", stepLocation, "Expected one whole RUN step");
-      const [unknownName, badSyntax] = sysCallErrors(value);
+      const timeoutSlots = strictSysCalls ? [] : null;
+      const [unknownName, badSyntax] = sysCallErrors(value, strictSysCalls, timeoutSlots);
+      if (badRun && !badSyntax)
+        issue("CALL_SYNTAX", stepLocation, "Expected one whole RUN step");
       if (unknownName) issues.push({severity: "ERROR", code: "AISOP_E_SYS_CALL_UNKNOWN",
         location: stepLocation, message: "Unknown AISOP system call name"});
-      if (badSyntax) issue("CALL_SYNTAX", stepLocation, "Expected one whole sys call with valid syntax");
+      if (badSyntax) {
+        issue("CALL_SYNTAX", stepLocation, "Expected one whole sys call with valid syntax");
+      } else if (!badRun && timeoutSlots && timeoutSlots.length) {
+        const timeoutError = confirmTimeoutValueError(timeoutSlots);
+        if (timeoutError) issues.push({severity: "ERROR", code: "AISOP_E_SYS_CONFIRM_TIMEOUT_VALUE",
+          location: stepLocation, message: timeoutError});
+      }
     }
   }
   const details = dictionary(), reuse = dictionary();
@@ -413,13 +501,31 @@ function checkStructure(data, resolver = null, standalone = false) {
       const nl = loc + (typeof body === "string" ? "/line/" + lines[name] + "/node" : "") + "/" + pointer(name);
       if (!IDENTIFIER.test(name)) issue("NAME", nl, "Invalid node name");
       if (!record(node)) { shape(nl, "Expected node object"); continue; }
+      if (actual === "jsonflow" && own(node, "execute_mode"))
+        issue("NODE_EXECUTE_MODE", nl + "/execute_mode", "execute_mode belongs in the function definition", true);
+      if (actual === "jsonflow" && !isProxy(node)) {
+        for (const key of Object.getOwnPropertyNames(node)) {
+          if (key !== "execute_mode" && RESERVED_KEYS.has(key)) nodeConfigWarnings.push([nl + "/" + key, key]);
+        }
+      }
+      let firstRole, warnedRole = false;
       for (const [labelLine, label, kind, rawLabel] of labelOccurrences[name] || []) {
         const labelLoc = loc + "/line/" + labelLine + "/node/" + pointer(name);
-        if (label.startsWith("RUN "))
+        if (label.startsWith("RUN ")) {
           issue("CALL_SYNTAX", labelLoc, "RUN belongs in a function step, not a node label");
+          continue;
+        }
         if (kind === "process"
-            && trimWhitespace(unquote(trimWhitespace(rawLabel, WS + BAD_WS)), WS + BAD_WS).startsWith("aisop."))
+            && trimWhitespace(unquote(trimWhitespace(rawLabel, WS + BAD_WS)), WS + BAD_WS).startsWith("aisop.")) {
           issue("CALL_SYNTAX", labelLoc, "Delegate label requires exactly aisop.<name>");
+          continue;
+        }
+        const role = kind === "delegate" ? label : kind;
+        if (firstRole === undefined) firstRole = role;
+        else if (!warnedRole && role !== firstRole) {
+          issue("ROLE_CONFLICT", labelLoc, "Mermaid node declarations give different roles or delegate targets", true);
+          warnedRole = true;
+        }
       }
       const end = typeof body === "string" ? types[name] === "end" : Object.keys(node).length === 0;
       const endKnown = typeof body === "string" ? own(types, name) || Object.keys(node).length > 0
@@ -464,6 +570,20 @@ function checkStructure(data, resolver = null, standalone = false) {
       }
     }
     details[graph] = {nodes, loc, lines, partial: partial.length > 0, incoming};
+  }
+  const graphNodes = new Set();
+  for (const info of Object.values(details)) {
+    if (info !== null) for (const name of Object.keys(info.nodes)) graphNodes.add(name);
+  }
+  for (const [name, fn] of Object.entries(functions)) {
+    if (graphNodes.has(name) || isProxy(fn) || !record(fn)) continue;
+    const member = Object.getOwnPropertyDescriptor(fn, "on_error");
+    if (!member || !own(member, "value") || isProxy(member.value) || !record(member.value)) continue;
+    for (const type of DECLARED_ON_ERROR) {
+      const target = Object.getOwnPropertyDescriptor(member.value, type);
+      if (target && own(target, "value") && typeof target.value !== "string")
+        shape("/user/content/functions/" + pointer(name) + "/on_error/" + pointer(type), "Expected target name");
+    }
   }
   const edges = dictionary(), inbound = new Set();
   for (const graph of Object.keys(graphs)) edges[graph] = new Set();
@@ -525,6 +645,10 @@ function checkStructure(data, resolver = null, standalone = false) {
     }
   }
   if (!issues.length) warnProvenBindings(meta, user, issue);
+  // New placement warnings must not suppress the optional binding proof.
+  for (const [location, key] of nodeConfigWarnings) {
+    issue("NODE_RESERVED_KEY", location, key + " belongs in the function definition", true);
+  }
   return issues;
 }
 
@@ -674,7 +798,7 @@ function uniqueJsonKeys(text) {
   }
   if (stack.length) throw new Error("JSON scanner invariant");
 }
-function load(filePath) {
+function load(filePath, {strictSysCalls = false} = {}) {
   const bytes = fs.readFileSync(filePath); // Native IO errors retain their identity.
   let text, data;
   try { text = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(bytes); }
@@ -684,12 +808,13 @@ function load(filePath) {
   catch (error) { if (error instanceof SyntaxError) reject("AISOP_E_JSON_INPUT"); throw error; }
   uniqueJsonKeys(text);
   freshJsonTree(data);
-  validate(data); // Do not map structural AISOP errors to JSON_INPUT.
+  validate(data, {strictSysCalls}); // Do not map structural AISOP errors to JSON_INPUT.
   return data;
 }
 
-function validate(data) {
-  const errors = check(data).filter(x => x.severity === "ERROR");
+function validate(data, {strictSysCalls = false} = {}) {
+  const diagnostics = check(data, null, false, {strictSysCalls});
+  const errors = diagnostics.filter(item => item.severity === "ERROR");
   if (errors.length) throw new Error(errors[0].code + " at " + errors[0].location + ": " + errors[0].message);
 }
 
@@ -753,6 +878,7 @@ function listNodes(data, task = "main") {
 
 function renderFlow(data, task = "main") {
   const tasks = getTasks(data);
+  if (!own(tasks, task)) return "(empty)";
   const taskBody = tasks[task];
   if (typeof taskBody === "string") return taskBody;
   if (typeof taskBody === "object") return JSON.stringify(taskBody, null, 2);
@@ -1128,6 +1254,10 @@ const SYS_ERROR_TYPES = new Set([
   "command_error", "command_timeout", "io_error", "input_unavailable",
 ]);
 
+const DECLARED_ON_ERROR = new Set([
+  ...SYS_ERROR_TYPES, "default", "subgraph_not_found", "output_mapping_error", "join_merge_conflict",
+]);
+
 function sysNameKind(code) {
   if (code < 128) return Number((65 <= code && code <= 90)
       || (97 <= code && code <= 122) || (48 <= code && code <= 57));
@@ -1189,32 +1319,136 @@ function sysArgumentEnd(source, opening) {
   return [null, false, unquotedSeparator];
 }
 
-function sysCallErrors(step) {
+const SYS_ARG_NUMBER = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?(?![\s\S])/;
+
+function sysArgumentSlotValid(tokens, slotName, seenNames) {
+  if (tokens.length === 3 && tokens[0] === "name" && tokens[1] === "=" &&
+      (tokens[2] === "name" || tokens[2] === "value")) {
+    if (seenNames.has(slotName)) return false;
+    seenNames.add(slotName);
+    return true;
+  }
+  // Leave forms outside the admitted argument subset to the caller's contract.
+  if (tokens.includes("other")) return true;
+  let pos = 0, count = 0;
+  while (pos < tokens.length) {
+    if (tokens[pos] === "=") return true;
+    if (tokens[pos] === "name" && tokens[pos + 1] === "=") {
+      pos += 2;
+      if (pos === tokens.length) return false;
+      if (tokens[pos] === "=") return true;
+    }
+    pos++;
+    count++;
+  }
+  return count <= 1;
+}
+
+function sysArgumentSlotsValid(source, opening, closing, timeoutSlots = null) {
+  // The earlier scan already proved balanced delimiters and valid strings.
+  const tokens = [], wordPattern = /[A-Za-z0-9_.+-]+/y;
+  const seenNames = new Set();
+  let slotName = null, timeoutWord = null;
+
+  function finishSlot() {
+    if (!sysArgumentSlotValid(tokens, slotName, seenNames)) return false;
+    if (timeoutSlots && slotName === "timeout" && tokens[0] === "name" && tokens[1] === "=") {
+      const complete = tokens.length === 3 && (tokens[2] === "name" || tokens[2] === "value");
+      // An empty marker is a known string/container literal. Null marks an opaque slot.
+      timeoutSlots.push(complete ? (timeoutWord ?? "") : null);
+    }
+    return true;
+  }
+
+  let depth = 0, pos = opening + 1;
+  while (pos < closing) {
+    const char = source[pos];
+    if (char === "'" || char === '"') {
+      [, pos] = expressionString(source, pos);
+      if (depth === 0) tokens.push("value");
+      continue;
+    }
+    if ("([{".includes(char)) {
+      if (depth === 0) tokens.push(char === "(" ? "other" : "value");
+      depth++;
+    } else if (")]}".includes(char)) {
+      depth--;
+    } else if (depth === 0 && !" \t\r\n".includes(char)) {
+      if (char === ",") {
+        if (!tokens.length || !finishSlot()) return false;
+        tokens.length = 0;
+        slotName = null;
+        timeoutWord = null;
+      } else if (char === "=") {
+        tokens.push("=");
+      } else {
+        wordPattern.lastIndex = pos;
+        const word = wordPattern.exec(source);
+        if (word) {
+          const atom = word[0];
+          if (timeoutSlots && slotName === "timeout" && tokens.length === 2 && tokens[1] === "=")
+            timeoutWord = atom;
+          if (IDENTIFIER.test(atom)) {
+            if (!tokens.length) slotName = atom;
+            tokens.push("name");
+          } else if (SYS_ARG_NUMBER.test(atom)) tokens.push("value");
+          else tokens.push("other");
+          pos = wordPattern.lastIndex;
+          continue;
+        }
+        tokens.push("other");
+      }
+    }
+    pos++;
+  }
+  return finishSlot();
+}
+
+function confirmTimeoutValueError(slots) {
+  if (slots.length !== 1 || slots[0] === null) return null;
+  const word = slots[0];
+  if (["", "true", "false", "null"].includes(word)) return "Expected a numeric sys.io.confirm timeout";
+  if (SYS_ARG_NUMBER.test(word)) {
+    const number = Number(word);
+    if (!(number > 0 && number <= MAX_NUMBER))
+      return "Expected a finite sys.io.confirm timeout in seconds with 0 < timeout <= 9007199254740991";
+  }
+  return null;
+}
+
+function sysCallErrors(step, strict, timeoutSlots = null) {
   const trimmed = trimWhitespace(step), source = trimWhitespace(trimmed, WS + BAD_WS);
   const nameEnd = sysNameEnd(source);
   if (nameEnd === null) return [false, false];
   let opening = nameEnd;
   const gapChars = WS + BAD_WS;
   while (opening < source.length && (gapChars + SYS_JOIN_CONTROLS).includes(source[opening])) opening++;
-  if (source[opening] !== "(") return [false, false];
-
   const name = source.slice(0, nameEnd);
+  const registered = VALID_SYS_CALLS.has(name);
+  if (source[opening] !== "(") return [false, registered];
   const malformedName = opening !== nameEnd || [...SYS_JOIN_CONTROLS].some(char => name.includes(char));
   const leadingBad = !trimmed.startsWith("sys."), badSyntax = source !== trimmed || malformedName;
   if (leadingBad || malformedName) return [false, badSyntax];
-  if (!VALID_SYS_CALLS.has(name)) return [true, badSyntax];
+  if (!registered) return [true, badSyntax];
 
-  const [closing, invalidString] = sysArgumentEnd(source, opening);
-  if (closing === null) return [false, badSyntax || invalidString];
+  const [closing, , unquotedSeparator] = sysArgumentEnd(source, opening);
+  if (closing === null) return [false, true];
+  if (strict) {
+    const slots = name === "sys.io.confirm" ? timeoutSlots : null;
+    if (unquotedSeparator || !sysArgumentSlotsValid(source, opening, closing, slots)) return [false, true];
+  }
   if (closing === source.length - 2 && source[closing + 1] === ")") return [false, true];
   let arrow = closing + 1;
   if (arrow === source.length) return [false, badSyntax];
   while (arrow < source.length && gapChars.includes(source[arrow])) arrow++;
-  if (!source.startsWith("->", arrow)) return [false, badSyntax];
+  if (!source.startsWith("->", arrow)) return [false, true];
   let receiver = arrow + 2;
   while (receiver < source.length && gapChars.includes(source[receiver])) receiver++;
   const gaps = source.slice(closing + 1, arrow) + source.slice(arrow + 2, receiver);
-  return [false, badSyntax || /[^ \t]/.test(gaps)];
+  const nameAfterArrow = source.slice(receiver);
+  const missingReceiver = !nameAfterArrow || [...nameAfterArrow].some(char => WS.includes(char));
+  const badReceiver = strict && (!IDENTIFIER.test(nameAfterArrow) || ["null", "true", "false"].includes(nameAfterArrow));
+  return [false, badSyntax || /[^ \t]/.test(gaps) || missingReceiver || badReceiver];
 }
 
 

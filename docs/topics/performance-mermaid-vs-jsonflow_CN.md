@@ -1,8 +1,11 @@
-# 性能对比：Mermaid vs JSON Flow
+# Mermaid 与 JSON Flow：表示方式取舍
+
+<a id="性能对比mermaid-vs-json-flow"></a>
+<a id="mermaid-vs-json-flow"></a>
 
 ## 表示方式示意
 
-以下用两种格式表示同一流程，仅展示表示方式，不是测量基准或独立 AISOP 程序。JSON 示例展示一个图成员。
+下例用两种格式表示同一张图。JSON 对象包含 `main` 图，可放入 `user.content.aisop`。本文比较表示方式，并说明可以测量哪些指标。
 
 **Mermaid：**
 
@@ -14,14 +17,16 @@ graph TD
     N4 --> N2
 ```
 
-**JSON Flow 图成员：**
+**JSON Flow 图集合：**
 
 ```json
-"main": {
+{
+  "main": {
     "N1": {"branches": {"matched": "N2", "uncertain": "N4"}},
     "N2": {"next": ["N3"]},
     "N3": {},
     "N4": {"next": ["N2"]}
+  }
 }
 ```
 
